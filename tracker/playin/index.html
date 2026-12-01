@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FORTEBALL PLAY-IN — Week 14 4-Way Playoff Tracker</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="../engine.js?v=20261201_playin_v1"></script>
+  <script src="../engine.js?v=20261201_playin_v2"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Oswald:wght@600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap');
 
@@ -382,18 +382,26 @@
       <!-- SECTION B: LIVE 4-WAY LINEUP BOARD (Mobile Compare-2 / Single / All-4 + Desktop 4-Column Grid) -->
       <div id="lineup-board-card" class="fc-turf-panel rounded overflow-hidden shadow-xl">
         <!-- Board Control Header -->
-        <div class="bg-black/45 border-b border-[#2e6e23] px-2 sm:px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-            <span class="text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-white">Live Lineups:</span>
-            <div class="inline-flex rounded overflow-hidden border border-[#3a424d]">
-              <button onclick="setLineupViewMode('compare2')" id="view-btn-compare2" class="px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-extrabold bg-[#198c32] text-white">
+        <div class="bg-black/45 border-b border-[#2e6e23] px-2 sm:px-3.5 py-2 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+          <div class="flex items-center gap-1.5 sm:gap-2 max-w-full overflow-x-auto no-scrollbar">
+            <span class="hidden sm:inline text-xs font-extrabold uppercase tracking-wider text-white shrink-0">Live View:</span>
+            <div class="inline-flex rounded overflow-hidden border border-[#3a424d] shrink-0">
+              <button onclick="setLineupViewMode('compare2')" id="view-btn-compare2" class="px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-extrabold bg-[#198c32] text-white whitespace-nowrap">
                 Compare 2
               </button>
-              <button onclick="setLineupViewMode('single')" id="view-btn-single" class="px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-bold bg-[#1e2126] text-[#cbd5e1] border-l border-[#3a424d]">
+              <button onclick="setLineupViewMode('single')" id="view-btn-single" class="px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-bold bg-[#1e2126] text-[#cbd5e1] border-l border-[#3a424d] whitespace-nowrap">
                 1 Team
               </button>
-              <button onclick="setLineupViewMode('all4')" id="view-btn-all4" class="px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-bold bg-[#1e2126] text-[#cbd5e1] border-l border-[#3a424d]">
+              <button onclick="setLineupViewMode('all4')" id="view-btn-all4" class="px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-bold bg-[#1e2126] text-[#cbd5e1] border-l border-[#3a424d] whitespace-nowrap">
                 All 4
+              </button>
+              <button onclick="setLineupViewMode('top3')" id="view-btn-top3" class="px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-bold bg-[#1e2126] text-[#cbd5e1] border-l border-[#3a424d] whitespace-nowrap">
+                Top 3
+              </button>
+              <button onclick="setLineupViewMode('feed')" id="view-btn-feed" class="px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-bold bg-[#1e2126] text-[#cbd5e1] border-l border-[#3a424d] whitespace-nowrap flex items-center gap-1">
+                <span id="feed-tab-dot" class="hidden w-1.5 h-1.5 rounded-full bg-[#4ee468] live-dot"></span>
+                <span>Live Feed</span>
+                <span id="feed-unread-badge" class="hidden px-1 rounded-full bg-[#e8c500] text-black text-[9px] font-black leading-tight"></span>
               </button>
             </div>
           </div>
@@ -592,12 +600,243 @@
     let activeTab = urlParams.get('tab') || 'race';
 
     // Lineup Board View State: Desktop defaults to 'all4', Mobile defaults to 'compare2' (#2 vs #3 Bubble!)
-    let lineupViewMode = window.innerWidth >= 1024 ? 'all4' : 'compare2';
+    let lineupViewMode = urlParams.get('view') || (window.innerWidth >= 1024 ? 'all4' : 'compare2');
     let compareLeftId = null;  // defaults to live #2
     let compareRightId = null; // defaults to live #3
     let singleTeamId = null;   // defaults to live #1
 
+    // Top-3 & Live Scorer Feed State
+    let top3SortMode = 'actual';     // 'actual' | 'proj'
+    let feedManagerFilter = 'all';   // 'all' | rosterId
+    let feedTypeFilter = 'all';      // 'all' | 'big' | 'td'
+    let feedShowLimit = 40;
+    let unreadFeedCount = 0;
+
     let previousScores = {};
+    let previousStarterSnapshot = {}; // keyed by `${week}_${rosterId}_${playerId}` -> { pts, stats }
+    let livePollEvents = [];          // real-time 10s Sleeper point deltas (persisted per week in localStorage)
+    let espnFeedEvents = [];          // chronological ESPN play-by-play scorer backfill
+    let espnFeedLoading = false;
+    let espnFeedMeta = { weekLoaded: null, gamesFetched: 0, liveGamesCount: 0, lastFetchMs: 0 };
+
+    function feedStorageKey(week) {
+      return `forteball_playin_live_feed_${activeLeagueId}_wk${Number(week)}`;
+    }
+
+    function loadPersistedLiveEvents(week) {
+      try {
+        const raw = localStorage.getItem(feedStorageKey(week));
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.slice(0, 250) : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function savePersistedLiveEvents(week, events) {
+      try {
+        localStorage.setItem(feedStorageKey(week), JSON.stringify((events || []).slice(0, 250)));
+      } catch (_) {}
+    }
+
+    function formatRelativeTime(tsMs) {
+      const diffSec = Math.max(0, Math.floor((Date.now() - tsMs) / 1000));
+      if (diffSec < 15) return 'Just now';
+      if (diffSec < 60) return `${diffSec}s ago`;
+      const mins = Math.floor(diffSec / 60);
+      if (mins < 60) return `${mins}m ago`;
+      const hrs = Math.floor(mins / 60);
+      if (hrs < 24) return `${hrs}h ${mins % 60}m ago`;
+      const days = Math.floor(hrs / 24);
+      return `${days}d ago`;
+    }
+
+    function formatWallClock(tsMs) {
+      try {
+        return new Date(tsMs).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+      } catch (_) {
+        return '';
+      }
+    }
+
+    function captureLiveStarterDeltas(data, sim) {
+      const wk = data.league.week;
+      const nowMs = Date.now();
+      let addedCount = 0;
+
+      for (const t of (sim?.leaderboard || [])) {
+        for (const p of (t.starters || [])) {
+          if (!p || !p.playerId || String(p.playerId) === '0') continue;
+          const snapKey = `${wk}_${t.rosterId}_${p.playerId}`;
+          const prev = previousStarterSnapshot[snapKey];
+          if (prev !== undefined) {
+            const delta = Number((p.currentPts - prev.pts).toFixed(2));
+            if (Math.abs(delta) >= 0.05) {
+              const desc = window.SleeperTrackerEngine.describeLiveStatDelta
+                ? window.SleeperTrackerEngine.describeLiveStatDelta(p.canonicalPos || p.position, prev.stats, p.liveStats, delta)
+                : { playType: delta < 0 ? 'TURNOVER' : 'SCORE', playLabel: delta >= 0 ? 'Live Score Update' : 'Stat Correction' };
+
+              livePollEvents.unshift({
+                id: `live_${nowMs}_${t.rosterId}_${p.playerId}`,
+                source: 'live',
+                timestampMs: nowMs,
+                quarter: p.quarter || 0,
+                clock: p.clock || '',
+                gameLabel: p.gameScore || `${p.team}`,
+                rosterId: t.rosterId,
+                playerId: String(p.playerId),
+                fullName: p.fullName,
+                shortName: p.shortName,
+                position: p.position,
+                slot: p.slot,
+                team: p.team,
+                oldPts: prev.pts,
+                currentPts: p.currentPts,
+                ptsDelta: delta,
+                teamTotalAfter: t.currentPts,
+                teamRankAfter: t.rank,
+                playType: desc.playType,
+                playLabel: desc.playLabel,
+                playText: `${p.fullName} (${p.team}) ${prev.pts.toFixed(2)} → ${p.currentPts.toFixed(2)} pts${p.statSummary ? ` • ${p.statSummary}` : ''}`
+              });
+              addedCount++;
+            }
+          }
+          previousStarterSnapshot[snapKey] = {
+            pts: Number(p.currentPts || 0),
+            stats: { ...(p.liveStats || {}) }
+          };
+        }
+      }
+
+      if (addedCount > 0) {
+        livePollEvents = livePollEvents.slice(0, 250);
+        savePersistedLiveEvents(wk, livePollEvents);
+        if (lineupViewMode !== 'feed') {
+          unreadFeedCount += addedCount;
+        }
+      }
+    }
+
+    function getUnifiedFeedEvents() {
+      // Combine live 10s Sleeper deltas (exact fantasy points!) with chronological ESPN play-by-play backfill
+      const merged = livePollEvents.map((e) => ({ ...e }));
+
+      for (const espnEv of espnFeedEvents) {
+        // Check if a real-time Sleeper live delta already captured this exact player's score within ±150s
+        const matchingLive = merged.find(
+          (le) =>
+            le.source === 'live' &&
+            le.rosterId === espnEv.rosterId &&
+            le.playerId === espnEv.playerId &&
+            Math.abs(le.timestampMs - espnEv.timestampMs) <= 150000 &&
+            (le.ptsDelta >= 0) === (espnEv.ptsDelta >= 0)
+        );
+        if (matchingLive) {
+          if (!matchingLive._enrichedByEspn && espnEv.playText) {
+            matchingLive.playText = espnEv.playText;
+            matchingLive.quarter = espnEv.quarter || matchingLive.quarter;
+            matchingLive.clock = espnEv.clock || matchingLive.clock;
+            matchingLive.gameLabel = espnEv.gameLabel || matchingLive.gameLabel;
+            matchingLive._enrichedByEspn = true;
+          }
+        } else {
+          merged.push(espnEv);
+        }
+      }
+
+      merged.sort((a, b) => b.timestampMs - a.timestampMs);
+      return merged;
+    }
+
+    async function refreshEspnFeed(force = false) {
+      if (!currentState || !currentPlayInSim) return;
+      if (!window.SleeperTrackerEngine.fetchPlayInRecentScorers) return;
+      const wk = currentState.league.week;
+      const hasAnyStarted = currentPlayInSim.leaderboard.some((t) =>
+        (t.starters || []).some((p) => p && (p.gameStatus === 'in_game' || p.gameStatus === 'complete'))
+      );
+      if (!hasAnyStarted) {
+        espnFeedEvents = [];
+        espnFeedMeta = { weekLoaded: wk, gamesFetched: 0, liveGamesCount: 0, lastFetchMs: Date.now() };
+        return;
+      }
+
+      const now = Date.now();
+      const sameWeek = espnFeedMeta.weekLoaded === wk;
+      const anyLive = currentPlayInSim.leaderboard.some((t) => t.playersInProgress > 0);
+      // Re-fetch every 25s when games are live; once per week when all games are final unless forced
+      if (!force && sameWeek && !anyLive && espnFeedEvents.length > 0) return;
+      if (!force && sameWeek && anyLive && now - espnFeedMeta.lastFetchMs < 24000) return;
+      if (espnFeedLoading) return;
+
+      espnFeedLoading = true;
+      if (lineupViewMode === 'feed' && !espnFeedEvents.length) {
+        renderLineupBoard(currentState, currentPlayInSim);
+      }
+      try {
+        const res = await window.SleeperTrackerEngine.fetchPlayInRecentScorers(
+          wk,
+          currentState.rostersData,
+          PLAYIN_ROSTER_IDS,
+          currentState.league.scoringSettings,
+          force
+        );
+        if (currentState && currentState.league.week === wk) {
+          espnFeedEvents = res.events || [];
+          espnFeedMeta = {
+            weekLoaded: wk,
+            gamesFetched: res.gamesFetched || 0,
+            liveGamesCount: res.liveGamesCount || 0,
+            lastFetchMs: Date.now()
+          };
+          updateLineupViewButtons();
+          if (lineupViewMode === 'feed') {
+            renderLineupBoard(currentState, currentPlayInSim);
+          }
+        }
+      } catch (err) {
+        console.warn('ESPN play-by-play feed load skipped:', err);
+      } finally {
+        espnFeedLoading = false;
+      }
+    }
+
+    function setTop3SortMode(mode) {
+      top3SortMode = mode;
+      if (currentState && currentPlayInSim) renderLineupBoard(currentState, currentPlayInSim);
+    }
+
+    function setFeedManagerFilter(val) {
+      feedManagerFilter = val === 'all' ? 'all' : Number(val);
+      feedShowLimit = 40;
+      if (currentState && currentPlayInSim) renderLineupBoard(currentState, currentPlayInSim);
+    }
+
+    function setFeedTypeFilter(val) {
+      feedTypeFilter = val;
+      feedShowLimit = 40;
+      if (currentState && currentPlayInSim) renderLineupBoard(currentState, currentPlayInSim);
+    }
+
+    function showMoreFeedPlays() {
+      feedShowLimit += 50;
+      if (currentState && currentPlayInSim) renderLineupBoard(currentState, currentPlayInSim);
+    }
+
+    function jumpToPreviewWeek(wk) {
+      selectedWeek = Number(wk);
+      const sel = document.getElementById('week-select');
+      if (sel) sel.value = String(selectedWeek);
+      previewAutoSubOverride = null;
+      hasWhatIfEdits = false;
+      espnFeedEvents = [];
+      espnFeedMeta = { weekLoaded: null, gamesFetched: 0, liveGamesCount: 0, lastFetchMs: 0 };
+      livePollEvents = loadPersistedLiveEvents(selectedWeek);
+      unreadFeedCount = 0;
+      fetchLiveState(true);
+    }
 
     function mgr(rosterId) {
       return PLAYIN_MANAGERS[Number(rosterId)] || {
@@ -719,31 +958,75 @@
       hasWhatIfEdits = false;
       compareLeftId = null;
       compareRightId = null;
+      espnFeedEvents = [];
+      espnFeedMeta = { weekLoaded: null, gamesFetched: 0, liveGamesCount: 0, lastFetchMs: 0 };
+      livePollEvents = loadPersistedLiveEvents(selectedWeek);
+      unreadFeedCount = 0;
+      feedShowLimit = 40;
       fetchLiveState(true);
     }
 
     function setLineupViewMode(mode) {
       lineupViewMode = mode;
+      if (mode === 'feed') {
+        unreadFeedCount = 0;
+        refreshEspnFeed(false);
+      }
       updateLineupViewButtons();
       if (currentState && currentPlayInSim) renderLineupBoard(currentState, currentPlayInSim);
     }
 
     function updateLineupViewButtons() {
-      ['compare2', 'single', 'all4'].forEach((m) => {
+      ['compare2', 'single', 'all4', 'top3', 'feed'].forEach((m) => {
         const btn = document.getElementById(`view-btn-${m}`);
         if (!btn) return;
         const borderCls = m !== 'compare2' ? 'border-l border-[#3a424d]' : '';
+        const flexCls = m === 'feed' ? 'flex items-center gap-1' : '';
         if (m === lineupViewMode) {
-          btn.className = `px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-extrabold bg-[#198c32] text-white ${borderCls}`;
+          btn.className = `px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-extrabold bg-[#198c32] text-white whitespace-nowrap ${borderCls} ${flexCls}`;
         } else {
-          btn.className = `px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-bold bg-[#1e2126] text-[#cbd5e1] hover:text-white ${borderCls}`;
+          btn.className = `px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-bold bg-[#1e2126] text-[#cbd5e1] hover:text-white whitespace-nowrap ${borderCls} ${flexCls}`;
         }
       });
+
+      // Show live pulse dot on Live Feed tab when any Play-In starter is in-game or events exist
+      const dotEl = document.getElementById('feed-tab-dot');
+      const badgeEl = document.getElementById('feed-unread-badge');
+      const anyLive = Boolean(currentPlayInSim && currentPlayInSim.leaderboard.some((t) => t.playersInProgress > 0));
+      if (dotEl) {
+        if (anyLive) dotEl.classList.remove('hidden');
+        else dotEl.classList.add('hidden');
+      }
+      if (badgeEl) {
+        if (unreadFeedCount > 0 && lineupViewMode !== 'feed') {
+          badgeEl.textContent = unreadFeedCount > 9 ? '9+' : String(unreadFeedCount);
+          badgeEl.classList.remove('hidden');
+        } else {
+          badgeEl.classList.add('hidden');
+        }
+      }
+
+      // Bench toggle only applies to roster views (Compare 2, 1 Team, All 4)
+      const benchBtn = document.getElementById('bench-toggle-btn');
+      if (benchBtn) {
+        if (lineupViewMode === 'top3' || lineupViewMode === 'feed') {
+          benchBtn.classList.add('hidden');
+        } else {
+          benchBtn.classList.remove('hidden');
+        }
+      }
     }
 
     function focusManagerLineup(rosterId) {
       const rid = Number(rosterId);
-      if (lineupViewMode === 'single') {
+      if (lineupViewMode === 'feed') {
+        feedManagerFilter = feedManagerFilter === rid ? 'all' : rid;
+      } else if (lineupViewMode === 'top3') {
+        // Jump straight to single-team view when tapping a manager from Top 3
+        lineupViewMode = 'single';
+        singleTeamId = rid;
+        updateLineupViewButtons();
+      } else if (lineupViewMode === 'single') {
         singleTeamId = rid;
       } else if (lineupViewMode === 'compare2') {
         if (rid !== compareLeftId && rid !== compareRightId) {
@@ -1145,6 +1428,596 @@
       `;
     }
 
+    function renderTop3ScorersView(data, sim, subpicker, content, slotShort) {
+      const lb = sim.leaderboard || [];
+      const anyActualPts = lb.some((t) => (t.starters || []).some((p) => p && p.currentPts > 0));
+      const useProj = top3SortMode === 'proj' || (!anyActualPts && top3SortMode === 'actual');
+
+      subpicker.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-1.5 text-[10px] sm:text-xs">
+          <div class="flex items-center gap-1.5">
+            <span class="text-[#9ae6b4] font-bold uppercase text-[9.5px] sm:text-[10.5px]">Rank By:</span>
+            <button onclick="setTop3SortMode('actual')"
+                    class="px-2 py-0.5 rounded font-bold border ${top3SortMode === 'actual' ? 'bg-[#184711] text-[#ffe600] border-[#e8c500]' : 'bg-[#1a1d22] text-[#cbd5e1] border-[#3a3f47]'}">
+              🏆 Actual Pts
+            </button>
+            <button onclick="setTop3SortMode('proj')"
+                    class="px-2 py-0.5 rounded font-bold border ${top3SortMode === 'proj' ? 'bg-[#184711] text-[#ffe600] border-[#e8c500]' : 'bg-[#1a1d22] text-[#cbd5e1] border-[#3a3f47]'}">
+              📈 Projected
+            </button>
+          </div>
+          <span class="text-[10px] text-[#bbf7d0]">
+            ${!anyActualPts && top3SortMode === 'actual' ? 'Pre-kickoff — showing projected Top 3 until games start' : 'Top 3 highest-scoring starters per contender'}
+          </span>
+        </div>
+      `;
+
+      // Overall 4-Team Individual Top-3 MVP Strip
+      const allStarters = [];
+      for (const t of lb) {
+        for (const p of (t.starters || [])) {
+          if (!p || !p.playerId || String(p.playerId) === '0') continue;
+          allStarters.push({ player: p, team: t, manager: mgr(t.rosterId) });
+        }
+      }
+      allStarters.sort((a, b) => {
+        if (top3SortMode === 'proj') {
+          return b.player.improvedProj - a.player.improvedProj || b.player.currentPts - a.player.currentPts;
+        }
+        return b.player.currentPts - a.player.currentPts || b.player.improvedProj - a.player.improvedProj;
+      });
+      const overallTop3 = allStarters.slice(0, 3);
+      const medals = ['🥇', '🥈', '🥉'];
+
+      const mvpStripHtml = overallTop3.length ? `
+        <div class="mb-2.5 p-2 rounded bg-black/40 border border-[#2e6e23]">
+          <div class="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-[#ffe600] mb-1.5 px-0.5">
+            <span>⭐ ${useProj ? 'Projected Play-In Overall MVPs' : 'Play-In Overall Top 3 Scorers'}</span>
+            <span class="text-[#9ae6b4] font-normal">Across All 56 Starters</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+            ${overallTop3.map((item, idx) => {
+              const p = item.player;
+              const m = item.manager;
+              const val = top3SortMode === 'proj' ? p.improvedProj : (anyActualPts ? p.currentPts : p.improvedProj);
+              return `
+                <div class="fc-metal-card rounded-xs px-2 py-1.5 flex items-center justify-between gap-2" style="border-left:3px solid ${m.color}">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="text-sm shrink-0">${medals[idx]}</span>
+                    <img src="https://sleepercdn.com/content/nfl/players/thumb/${p.playerId}.jpg"
+                         onerror="this.src='https://sleepercdn.com/images/v2/icons/player_default.webp'"
+                         class="w-7 h-7 rounded-xs object-cover bg-[#111315] border border-[#3a3f47] shrink-0" />
+                    <div class="min-w-0">
+                      <div class="text-xs font-extrabold text-white truncate">${p.shortName || p.fullName}</div>
+                      <div class="text-[9.5px] text-[#cbd5e1] flex items-center gap-1 truncate">
+                        <span class="font-bold" style="color:${m.color}">${m.firstName}</span>
+                        <span>• ${slotShort(p.slot)} • ${p.team}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="text-right font-mono-num shrink-0">
+                    <div class="text-sm font-black ${idx === 0 ? 'text-[#ffe600]' : 'text-[#4ee468]'}">${val.toFixed(1)}</div>
+                    <div class="text-[9px] text-[#9ca3af]">${top3SortMode === 'proj' ? 'Proj' : (anyActualPts ? 'Pts' : 'Proj')}</div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : '';
+
+      // 4 Contender Cards — Each Showing Their Top 3 Scorers
+      const teamCardsHtml = lb.map((t) => {
+        const m = mgr(t.rosterId);
+        const isIn = t.rank <= 2;
+        const sortedStarters = [...(t.starters || [])]
+          .filter((p) => p && p.playerId && String(p.playerId) !== '0')
+          .sort((a, b) => {
+            if (top3SortMode === 'proj') {
+              return b.improvedProj - a.improvedProj || b.currentPts - a.currentPts;
+            }
+            return b.currentPts - a.currentPts || b.improvedProj - a.improvedProj;
+          });
+
+        const top3 = sortedStarters.slice(0, 3);
+        const denomTotal = useProj ? Math.max(0.01, t.improvedTotalProj) : Math.max(0.01, t.currentPts);
+        const top3Sum = top3.reduce((acc, p) => acc + (useProj ? p.improvedProj : p.currentPts), 0);
+        const otherSum = Math.max(0, (useProj ? t.improvedTotalProj : t.currentPts) - top3Sum);
+        const top3SharePct = denomTotal > 0.1 ? Math.min(100, (top3Sum / denomTotal) * 100) : 0;
+
+        const rankColors = [
+          'bg-[#e8c500]/20 text-[#ffe600] border-[#e8c500]/70',
+          'bg-slate-300/15 text-slate-200 border-slate-400/50',
+          'bg-amber-700/25 text-amber-300 border-amber-500/50'
+        ];
+
+        const rowsHtml = top3.map((p, idx) => {
+          const isLive = p.gameStatus === 'in_game';
+          const isPre = p.gameStatus === 'pre_game';
+          const isBye = p.gameStatus === 'bye';
+          const mainVal = useProj ? p.improvedProj : p.currentPts;
+          const sharePct = denomTotal > 0.1 ? Math.min(100, Math.max(0, (mainVal / denomTotal) * 100)) : 0;
+          const statusMini = isBye
+            ? `<span class="text-rose-400 font-bold">BYE</span>`
+            : (isLive
+                ? `<span class="text-[#4ee468] font-bold">● Q${p.quarter} ${p.clock}</span>`
+                : (isPre ? `<span class="text-[#9ca3af]">${(p.clock || 'PRE').replace(' ET', '')}</span>` : `<span class="text-[#9ca3af]">FINAL</span>`));
+
+          return `
+            <div class="fc-player-row rounded-xs px-2 py-1.5 flex items-center gap-2">
+              <div class="w-5 h-5 rounded-xs border flex items-center justify-center text-[10px] font-black font-mono-num shrink-0 ${rankColors[idx]}">
+                ${idx + 1}
+              </div>
+              <div class="relative w-8 h-8 rounded-xs overflow-hidden bg-[#111315] border border-[#3a3f47] shrink-0">
+                <img src="https://sleepercdn.com/content/nfl/players/thumb/${p.playerId}.jpg"
+                     onerror="this.src='https://sleepercdn.com/images/v2/icons/player_default.webp'"
+                     class="w-full h-full object-cover" />
+                ${isLive ? `<span class="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-[#4ee468] live-dot"></span>` : ''}
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1 min-w-0">
+                  <span class="text-xs font-extrabold text-white truncate">${p.fullName}</span>
+                  <span class="px-1 rounded-xs bg-black/50 border border-[#3a3f47] text-[9px] font-bold text-[#cbd5e1] shrink-0">${slotShort(p.slot)}</span>
+                  ${p.inRedZone ? '<span class="px-1 rounded text-[8.5px] font-black bg-[#d91b1b] text-white shrink-0">RZ</span>' : ''}
+                </div>
+                <div class="text-[10px] text-[#cbd5e1] truncate mt-0.5 flex items-center gap-1.5">
+                  <span class="font-semibold text-[#9ae6b4]">${p.team}</span>
+                  <span class="opacity-45">•</span>
+                  ${p.statSummary ? `<span class="text-[#e2e8f0] truncate">${p.statSummary}</span>` : statusMini}
+                </div>
+                <div class="mt-1 flex items-center gap-1.5">
+                  <div class="flex-1 h-1 rounded-full bg-[#0d0f11] overflow-hidden">
+                    <div style="width:${sharePct.toFixed(1)}%; background:${m.color}" class="h-full rounded-full"></div>
+                  </div>
+                  <span class="text-[9px] font-mono-num text-[#9ca3af] shrink-0">${sharePct.toFixed(0)}%</span>
+                </div>
+              </div>
+              <div class="text-right font-mono-num shrink-0">
+                <div class="text-sm sm:text-base font-black leading-none ${isLive ? 'text-[#4ee468]' : 'text-white'}">${mainVal.toFixed(1)}</div>
+                <div class="text-[9.5px] text-[#ffe600] mt-0.5">
+                  ${useProj ? `Act ${p.currentPts.toFixed(1)}` : `Proj ${p.improvedProj.toFixed(1)}`}
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        return `
+          <div class="rounded-sm p-2.5 ${isIn ? 'fc-metal-card-in' : 'fc-metal-card-out'}" style="border-top:2px solid ${m.color}">
+            <div class="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-white/10">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="px-1.5 py-0.5 rounded-xs text-[10px] font-black font-mono-num shrink-0 ${
+                  isIn ? 'bg-[#184711] text-[#4ee468] border border-[#4ee468]' : 'bg-[#1a1d22] text-[#9ca3af] border border-[#4b5563]'
+                }">#${t.rank} ${isIn ? 'IN' : 'OUT'}</span>
+                <img src="${t.avatarUrl || 'https://sleepercdn.com/images/v2/icons/player_default.webp'}"
+                     onerror="this.src='https://sleepercdn.com/images/v2/icons/player_default.webp'"
+                     class="w-7 h-7 rounded-full object-cover border shrink-0" style="border-color:${m.color}" />
+                <div class="min-w-0">
+                  <div class="text-xs sm:text-sm font-black text-white truncate">${m.firstName} <span class="font-normal text-[11px] text-[#cbd5e1]">(${t.teamName})</span></div>
+                  <div class="text-[10px] font-mono-num text-[#ffe600] font-bold">
+                    Top 3: ${top3Sum.toFixed(1)} pts (${top3SharePct.toFixed(0)}% of ${useProj ? 'proj' : 'team'})
+                  </div>
+                </div>
+              </div>
+              <div class="text-right font-mono-num shrink-0">
+                <div class="text-base sm:text-lg font-black text-white leading-none">${(useProj ? t.improvedTotalProj : t.currentPts).toFixed(2)}</div>
+                <div class="text-[9.5px] font-bold ${isIn ? 'text-[#4ee468]' : 'text-[#9ca3af]'}">${formatPct(t.advanceProb)} Adv</div>
+              </div>
+            </div>
+
+            <div class="space-y-1.5">
+              ${rowsHtml}
+            </div>
+
+            <div class="mt-2 pt-1.5 border-t border-white/10 flex items-center justify-between text-[10px] text-[#cbd5e1]">
+              <span class="font-mono-num">Other ${Math.max(0, sortedStarters.length - 3)} starters: <b class="text-white">${otherSum.toFixed(2)} pts</b></span>
+              <button onclick="focusManagerLineup(${t.rosterId})" class="text-[#ffe600] hover:underline font-bold">Full Roster →</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      content.innerHTML = `${mvpStripHtml}<div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">${teamCardsHtml}</div>`;
+    }
+
+    function renderScoreOverTimeSvg(allEvents, sim) {
+      const lb = sim.leaderboard || [];
+      if (!allEvents.length || !lb.length) return '';
+
+      // Build chronological cumulative score curves across all 4 teams
+      const chrono = [...allEvents].sort((a, b) => a.timestampMs - b.timestampMs);
+      const tMin = chrono[0].timestampMs;
+      const tMax = Math.max(tMin + 60000, chrono[chrono.length - 1].timestampMs);
+      const tSpan = tMax - tMin;
+
+      // Accumulate raw event deltas per team over time, then gently calibrate scale to match exact Sleeper live totals
+      const rawTotals = {};
+      const seriesByRoster = {};
+      for (const t of lb) {
+        rawTotals[t.rosterId] = 0;
+        seriesByRoster[t.rosterId] = [{ ts: tMin, raw: 0 }];
+      }
+      for (const ev of chrono) {
+        if (rawTotals[ev.rosterId] === undefined) continue;
+        rawTotals[ev.rosterId] = Math.max(0, rawTotals[ev.rosterId] + Number(ev.ptsDelta || 0));
+        seriesByRoster[ev.rosterId].push({ ts: ev.timestampMs, raw: rawTotals[ev.rosterId] });
+      }
+
+      const finalPtsByRoster = {};
+      for (const t of lb) {
+        finalPtsByRoster[t.rosterId] = Number(t.currentPts || 0);
+      }
+
+      const calibrated = {};
+      let yMax = 20;
+      for (const t of lb) {
+        const rid = t.rosterId;
+        const pts = seriesByRoster[rid];
+        const rawEnd = rawTotals[rid];
+        const exactEnd = finalPtsByRoster[rid];
+        const scale = rawEnd > 1 ? (exactEnd / rawEnd) : 1;
+        const mapped = pts.map((pt) => {
+          const y = Number(Math.max(0, pt.raw * scale).toFixed(2));
+          if (y > yMax) yMax = y;
+          return { ts: pt.ts, y };
+        });
+        // Ensure every line extends cleanly to the right edge at the exact live score
+        mapped.push({ ts: tMax, y: exactEnd });
+        if (exactEnd > yMax) yMax = exactEnd;
+        calibrated[rid] = mapped;
+      }
+
+      // Live Top-2 Cut Line (#2 & #3 current score average)
+      const sortedCurrent = lb.map((t) => t.currentPts).sort((a, b) => b - a);
+      const liveCut = sortedCurrent.length >= 3 ? (sortedCurrent[1] + sortedCurrent[2]) / 2 : (sortedCurrent[0] || 0);
+      yMax = Math.max(yMax * 1.1, liveCut * 1.12, 20);
+
+      const W = 640, H = 158;
+      const padL = 34, padR = 14, padT = 12, padB = 22;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+
+      const xOf = (ts) => padL + ((ts - tMin) / tSpan) * plotW;
+      const yOf = (val) => padT + plotH - (Math.max(0, val) / yMax) * plotH;
+
+      // Grid lines (0%, 33%, 66%, 100%)
+      const gridTicks = [0, yMax / 3, (2 * yMax) / 3, yMax];
+      const gridSvg = gridTicks.map((v) => {
+        const y = yOf(v).toFixed(1);
+        return `
+          <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.08)" stroke-width="1" />
+          <text x="${padL - 5}" y="${Number(y) + 3}" text-anchor="end" fill="#9ca3af" font-size="9" font-family="Arial, sans-serif">${Math.round(v)}</text>
+        `;
+      }).join('');
+
+      const cutY = yOf(liveCut).toFixed(1);
+      const cutLineSvg = liveCut > 0 ? `
+        <line x1="${padL}" y1="${cutY}" x2="${W - padR}" y2="${cutY}" stroke="#ffe600" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.85" />
+        <text x="${W - padR - 2}" y="${Number(cutY) - 3}" text-anchor="end" fill="#ffe600" font-size="8.5" font-weight="700" font-family="Arial, sans-serif">Live Cut ${liveCut.toFixed(1)}</text>
+      ` : '';
+
+      // Draw each manager's step/race polyline
+      const linesSvg = lb.map((t) => {
+        const m = mgr(t.rosterId);
+        const pts = calibrated[t.rosterId] || [];
+        // Thin out to <= 120 points per team for razor-fast SVG rendering
+        const step = Math.max(1, Math.floor(pts.length / 120));
+        const sampled = pts.filter((_, i) => i === 0 || i === pts.length - 1 || i % step === 0);
+        const poly = sampled.map((p) => `${xOf(p.ts).toFixed(1)},${yOf(p.y).toFixed(1)}`).join(' ');
+        const last = sampled[sampled.length - 1];
+        return `
+          <polyline fill="none" stroke="${m.color}" stroke-width="${t.rank <= 2 ? '2.5' : '1.9'}" stroke-linejoin="round" stroke-linecap="round" points="${poly}" opacity="${t.rank <= 2 ? '0.98' : '0.82'}" />
+          <circle cx="${xOf(last.ts).toFixed(1)}" cy="${yOf(last.y).toFixed(1)}" r="3.8" fill="${m.color}" stroke="#0b1409" stroke-width="1.2" />
+        `;
+      }).join('');
+
+      const tMid = tMin + tSpan * 0.5;
+      const xLabelsSvg = `
+        <text x="${padL}" y="${H - 5}" text-anchor="start" fill="#9ca3af" font-size="9" font-family="Arial, sans-serif">${formatWallClock(tMin)}</text>
+        <text x="${padL + plotW / 2}" y="${H - 5}" text-anchor="middle" fill="#9ca3af" font-size="9" font-family="Arial, sans-serif">${formatWallClock(tMid)}</text>
+        <text x="${W - padR}" y="${H - 5}" text-anchor="end" fill="#86efac" font-size="9" font-weight="700" font-family="Arial, sans-serif">${formatWallClock(tMax)}</text>
+      `;
+
+      const legendHtml = lb.map((t) => {
+        const m = mgr(t.rosterId);
+        return `
+          <span class="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-mono-num">
+            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${m.color}"></span>
+            <span class="font-extrabold text-white">${m.firstName}</span>
+            <span class="font-bold text-[#ffe600]">${t.currentPts.toFixed(1)}</span>
+          </span>
+        `;
+      }).join('');
+
+      return `
+        <div class="mb-2.5 fc-metal-card rounded-sm p-2 sm:p-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
+            <span class="text-[10px] sm:text-xs font-extrabold uppercase tracking-wider text-[#4ee468]">📈 4-Way Live Score Race Over Time</span>
+            <div class="flex flex-wrap items-center gap-2.5">${legendHtml}</div>
+          </div>
+          <div class="fc-inset-box rounded-xs p-1 overflow-hidden">
+            <svg viewBox="0 0 ${W} ${H}" class="w-full h-[138px] sm:h-[168px] block" preserveAspectRatio="none">
+              ${gridSvg}
+              ${cutLineSvg}
+              ${linesSvg}
+              ${xLabelsSvg}
+            </svg>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderLiveFeedView(data, sim, subpicker, content, slotShort) {
+      const lb = sim.leaderboard || [];
+      const allEvents = getUnifiedFeedEvents();
+      const anyLive = lb.some((t) => t.playersInProgress > 0);
+      const isFutureWeek = data.league.week > data.league.currentNflWeek;
+
+      // Subpicker: Manager Filter Pills + Play Type Filter Pills
+      subpicker.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-1.5 text-[10px] sm:text-xs">
+          <div class="flex items-center gap-1 flex-wrap">
+            <button onclick="setFeedManagerFilter('all')"
+                    class="px-2 py-0.5 rounded font-bold border ${feedManagerFilter === 'all' ? 'bg-[#184711] text-[#ffe600] border-[#e8c500]' : 'bg-[#1a1d22] text-[#cbd5e1] border-[#3a3f47]'}">
+              All 4
+            </button>
+            ${lb.map((t) => {
+              const m = mgr(t.rosterId);
+              const active = feedManagerFilter === t.rosterId;
+              return `
+                <button onclick="setFeedManagerFilter(${t.rosterId})"
+                        class="px-2 py-0.5 rounded font-bold border flex items-center gap-1 ${active ? 'bg-[#184711] text-white border-[#4ee468]' : 'bg-[#1a1d22] text-[#cbd5e1] border-[#3a3f47]'}">
+                  <span class="w-2 h-2 rounded-full shrink-0" style="background:${m.color}"></span>
+                  <span>${m.firstName}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+          <div class="flex items-center gap-1">
+            <button onclick="setFeedTypeFilter('all')"
+                    class="px-2 py-0.5 rounded font-bold border ${feedTypeFilter === 'all' ? 'bg-[#184711] text-[#ffe600] border-[#e8c500]' : 'bg-[#1a1d22] text-[#cbd5e1] border-[#3a3f47]'}">
+              All Plays
+            </button>
+            <button onclick="setFeedTypeFilter('big')"
+                    class="px-2 py-0.5 rounded font-bold border ${feedTypeFilter === 'big' ? 'bg-[#184711] text-[#ffe600] border-[#e8c500]' : 'bg-[#1a1d22] text-[#cbd5e1] border-[#3a3f47]'}">
+              🔥 Big (≥3)
+            </button>
+            <button onclick="setFeedTypeFilter('td')"
+                    class="px-2 py-0.5 rounded font-bold border ${feedTypeFilter === 'td' ? 'bg-[#184711] text-[#ffe600] border-[#e8c500]' : 'bg-[#1a1d22] text-[#cbd5e1] border-[#3a3f47]'}">
+              TDs / TOs
+            </button>
+          </div>
+        </div>
+      `;
+
+      // Loading state while ESPN play-by-play backfill loads on first tap
+      if (espnFeedLoading && !allEvents.length) {
+        content.innerHTML = `
+          <div class="p-8 text-center">
+            <div class="inline-flex items-center gap-2 text-sm font-bold text-[#4ee468]">
+              <span class="w-2.5 h-2.5 rounded-full bg-[#4ee468] live-dot"></span>
+              <span>Syncing chronological scoring plays across all 4 Play-In rosters...</span>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      // Empty state (e.g., Week 14 before Thursday kickoff)
+      if (!allEvents.length) {
+        const previewWk = Math.min(data.league.currentNflWeek || 12, 13);
+        content.innerHTML = `
+          <div class="fc-metal-card rounded p-5 sm:p-7 text-center space-y-2.5">
+            <div class="text-2xl">⚡</div>
+            <div class="text-sm sm:text-base font-black text-white uppercase tracking-wide">
+              ${isFutureWeek ? `Week ${data.league.week} Live Scorer Feed Ready` : `Waiting for Next Live Play`}
+            </div>
+            <p class="text-xs text-[#cbd5e1] max-w-md mx-auto leading-relaxed">
+              As soon as Week ${data.league.week} kicks off, every catch, rush, touchdown, sack, and tackle across
+              <strong>Garrett, Tim, Joe, and Chris's 56 starters</strong> will stream here live every 10 seconds with a real-time 4-way score race chart.
+            </p>
+            ${isFutureWeek ? `
+              <div class="pt-1">
+                <button onclick="jumpToPreviewWeek(${previewWk})"
+                        class="px-3.5 py-1.5 rounded bg-[#198c32] hover:bg-[#23a942] border border-[#4ee468] text-white text-xs font-extrabold shadow">
+                  👀 Preview Live Feed with Week ${previewWk} Games →
+                </button>
+              </div>
+            ` : ''}
+          </div>
+        `;
+        return;
+      }
+
+      const playBadgeStyle = (ev) => {
+        if (ev.playType === 'TD') return 'bg-[#e8c500]/25 text-[#ffe600] border-[#e8c500]';
+        if (ev.playType === 'TURNOVER' || ev.ptsDelta < 0) return 'bg-rose-500/25 text-rose-300 border-rose-400/70';
+        if (ev.playType === 'SACK' || ev.playType === 'INT') return 'bg-purple-500/25 text-purple-200 border-purple-400/60';
+        if (ev.source === 'live') return 'bg-[#184711] text-[#4ee468] border-[#4ee468]';
+        if (ev.playType === 'REC' || ev.playType === 'RUSH' || ev.playType === 'PASS') return 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50';
+        return 'bg-slate-600/25 text-slate-200 border-slate-500/50';
+      };
+
+      // 1) MOST RECENT SCORER HERO SPOTLIGHT (Always across all 4 teams unless filtered)
+      const latest = allEvents[0];
+      const latestMgr = mgr(latest.rosterId);
+      const latestTeam = lb.find((t) => t.rosterId === latest.rosterId);
+      const isPos = latest.ptsDelta >= 0;
+
+      const heroHtml = `
+        <div class="mb-2.5 rounded-sm p-2.5 sm:p-3 fc-metal-card-in relative overflow-hidden" style="border-left:4px solid ${latestMgr.color}">
+          <div class="flex flex-wrap items-center justify-between gap-1.5 mb-2 pb-1.5 border-b border-white/10">
+            <div class="flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full ${anyLive ? 'bg-[#4ee468] live-dot' : 'bg-[#ffe600]'}"></span>
+              <span class="text-[10.5px] sm:text-xs font-black uppercase tracking-wider text-[#ffe600]">
+                ⚡ Most Recent Scorer Across All 4 Teams
+              </span>
+              ${latest.source === 'live' ? '<span class="px-1.5 py-0.2 rounded bg-[#4ee468]/20 border border-[#4ee468] text-[#4ee468] text-[9px] font-black uppercase">LIVE POLL</span>' : ''}
+            </div>
+            <div class="text-[10px] sm:text-xs font-mono-num text-[#bbf7d0] font-bold">
+              ${formatWallClock(latest.timestampMs)} • ${formatRelativeTime(latest.timestampMs)}
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-2.5">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <img src="https://sleepercdn.com/content/nfl/players/thumb/${latest.playerId}.jpg"
+                   onerror="this.src='https://sleepercdn.com/images/v2/icons/player_default.webp'"
+                   class="w-11 h-11 sm:w-14 sm:h-14 rounded-xs object-cover bg-[#111315] border-2 shrink-0"
+                   style="border-color:${latestMgr.color}" />
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="px-1.5 py-0.2 rounded-xs text-[9.5px] sm:text-[10px] font-black uppercase border ${latestMgr.bgPill}">
+                    ${latestTeam ? `#${latestTeam.rank} ` : ''}${latestMgr.firstName}
+                  </span>
+                  <span class="text-sm sm:text-lg font-black text-white truncate">${latest.fullName}</span>
+                  <span class="text-[10px] font-bold text-[#9ca3af] shrink-0">${slotShort(latest.slot)} • ${latest.team}</span>
+                </div>
+                <div class="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                  <span class="px-1.5 py-0.2 rounded-xs border text-[9.5px] font-extrabold uppercase ${playBadgeStyle(latest)}">
+                    ${latest.playLabel}
+                  </span>
+                  <span class="text-[10px] sm:text-[11px] font-mono-num text-[#bbf7d0]">
+                    ${latest.quarter ? `Q${latest.quarter} ${latest.clock} • ` : ''}${latest.gameLabel || ''}
+                  </span>
+                </div>
+                <p class="text-[10.5px] sm:text-xs text-[#d1d5db] mt-1 line-clamp-2 leading-snug">${latest.playText || ''}</p>
+              </div>
+            </div>
+
+            <div class="text-right font-mono-num shrink-0 px-2 py-1.5 rounded bg-black/45 border ${
+              latest.playType === 'TD' ? 'border-[#e8c500]' : (isPos ? 'border-[#4ee468]/60' : 'border-rose-500/70')
+            }">
+              <div class="text-lg sm:text-2xl font-black leading-none ${
+                latest.playType === 'TD' ? 'text-[#ffe600]' : (isPos ? 'text-[#4ee468]' : 'text-rose-400')
+              }">
+                ${formatSigned(latest.ptsDelta, 2)}
+              </div>
+              <div class="text-[9.5px] text-[#cbd5e1] mt-1">
+                Total: <b class="text-white">${Number(latest.currentPts || 0).toFixed(1)}</b>
+              </div>
+            </div>
+          </div>
+
+          <!-- Per-Manager Most Recent Scorer Mini-Strip (All 4 Contenders) -->
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-1.5 mt-2.5 pt-2 border-t border-white/10">
+            ${lb.map((t) => {
+              const m = mgr(t.rosterId);
+              const lastForMgr = allEvents.find((ev) => ev.rosterId === t.rosterId);
+              const isSelected = feedManagerFilter === t.rosterId;
+              return `
+                <button onclick="setFeedManagerFilter(${isSelected ? `'all'` : t.rosterId})"
+                        class="text-left fc-inset-box rounded-xs px-2 py-1.5 transition-all hover:brightness-125 ${isSelected ? 'ring-1 ring-[#ffe600]' : ''}"
+                        style="border-left:3px solid ${m.color}">
+                  <div class="flex items-center justify-between gap-1 text-[9.5px] font-black uppercase">
+                    <span style="color:${m.color}">#${t.rank} ${m.firstName}</span>
+                    <span class="font-mono-num text-[#9ca3af] font-normal">${lastForMgr ? formatWallClock(lastForMgr.timestampMs) : '—'}</span>
+                  </div>
+                  ${lastForMgr ? `
+                    <div class="flex items-baseline justify-between gap-1 mt-0.5">
+                      <span class="text-[11px] font-bold text-white truncate">${lastForMgr.shortName}</span>
+                      <span class="text-[11px] font-mono-num font-black shrink-0 ${lastForMgr.ptsDelta >= 0 ? 'text-[#4ee468]' : 'text-rose-400'}">${formatSigned(lastForMgr.ptsDelta, 1)}</span>
+                    </div>
+                    <div class="text-[9.5px] text-[#9ca3af] truncate">${lastForMgr.playLabel}</div>
+                  ` : `
+                    <div class="text-[10px] text-[#64748b] mt-0.5">No scoring plays yet</div>
+                  `}
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+
+      // 2) LIVE 4-TEAM SCORE-OVER-TIME SVG CHART
+      const chartHtml = renderScoreOverTimeSvg(allEvents, sim);
+
+      // 3) FILTERED CHRONOLOGICAL SCORING TIMELINE
+      const filtered = allEvents.filter((ev) => {
+        if (feedManagerFilter !== 'all' && ev.rosterId !== feedManagerFilter) return false;
+        if (feedTypeFilter === 'big') {
+          return Math.abs(ev.ptsDelta) >= 3.0 || ev.playType === 'TD' || ev.playType === 'SACK' || ev.playType === 'INT' || ev.playType === 'TURNOVER';
+        }
+        if (feedTypeFilter === 'td') {
+          return ev.playType === 'TD' || ev.playType === 'TURNOVER' || ev.playType === 'INT';
+        }
+        return true;
+      });
+
+      const visible = filtered.slice(0, feedShowLimit);
+      const remaining = Math.max(0, filtered.length - visible.length);
+
+      const timelineRows = visible.length ? visible.map((ev, idx) => {
+        const m = mgr(ev.rosterId);
+        const posDelta = ev.ptsDelta >= 0;
+        const isBig = ev.playType === 'TD' || Math.abs(ev.ptsDelta) >= 4.0;
+
+        return `
+          <div class="fc-player-row rounded-xs px-2 py-1.5 flex items-center justify-between gap-2 ${
+            idx === 0 && feedManagerFilter === 'all' && feedTypeFilter === 'all' ? 'ring-1 ring-[#ffe600]/60' : ''
+          } ${isBig ? 'bg-gradient-to-r from-[#243d1b] via-[#1c231a] to-[#15171a]' : ''}"
+               style="border-left:3px solid ${m.color}">
+            <div class="flex items-center gap-2 min-w-0 flex-1">
+              <!-- Time + Game Clock -->
+              <div class="w-[54px] sm:w-[68px] shrink-0 font-mono-num leading-tight">
+                <div class="text-[10px] sm:text-[11px] font-bold text-[#e2e8f0]">${formatWallClock(ev.timestampMs)}</div>
+                <div class="text-[9px] text-[#9ca3af] truncate">${ev.quarter ? `Q${ev.quarter} ${ev.clock}` : formatRelativeTime(ev.timestampMs)}</div>
+              </div>
+
+              <!-- Player Mugshot -->
+              <img src="https://sleepercdn.com/content/nfl/players/thumb/${ev.playerId}.jpg"
+                   onerror="this.src='https://sleepercdn.com/images/v2/icons/player_default.webp'"
+                   class="w-7 h-7 sm:w-8 sm:h-8 rounded-xs object-cover bg-[#111315] border border-[#3a3f47] shrink-0" />
+
+              <!-- Manager + Player + Play Info -->
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1 flex-wrap">
+                  <span class="px-1 py-0.2 rounded-xs text-[8.5px] sm:text-[9px] font-black uppercase border shrink-0 ${m.bgPill}">${m.firstName}</span>
+                  <span class="text-[11.5px] sm:text-xs font-extrabold text-white truncate">${ev.shortName || ev.fullName}</span>
+                  <span class="text-[9.5px] text-[#9ca3af] shrink-0">${slotShort(ev.slot)} • ${ev.team}</span>
+                  <span class="px-1 py-0.2 rounded-xs border text-[8.5px] font-extrabold uppercase shrink-0 ${playBadgeStyle(ev)}">${ev.playLabel}</span>
+                </div>
+                <div class="text-[10px] text-[#cbd5e1] truncate mt-0.5">${ev.playText || ev.gameLabel || ''}</div>
+              </div>
+            </div>
+
+            <!-- Point Delta -->
+            <div class="text-right font-mono-num shrink-0 pl-1">
+              <div class="text-xs sm:text-sm font-black leading-none ${
+                ev.playType === 'TD' ? 'text-[#ffe600]' : (posDelta ? 'text-[#4ee468]' : 'text-rose-400')
+              }">
+                ${formatSigned(ev.ptsDelta, 2)}
+              </div>
+              <div class="text-[9px] text-[#9ca3af] mt-0.5">
+                ${ev.source === 'live' ? `Now ${Number(ev.currentPts || 0).toFixed(1)}` : (ev.gameLabel ? ev.gameLabel.split(' ').slice(0, 3).join(' ') : '')}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('') : `
+        <div class="p-6 text-center text-xs text-[#cbd5e1] fc-inset-box rounded">
+          No plays match the current filter (${feedTypeFilter === 'td' ? 'TDs / Turnovers' : 'Big Plays ≥3 pts'}).
+        </div>
+      `;
+
+      const footerHtml = remaining > 0 ? `
+        <div class="mt-2 text-center">
+          <button onclick="showMoreFeedPlays()" class="fc-black-pill px-3 py-1 rounded text-xs font-bold text-[#ffe600] hover:border-[#ffe600]">
+            Show More Plays (${remaining} earlier plays) ▼
+          </button>
+        </div>
+      ` : '';
+
+      const feedHeaderHtml = `
+        <div class="flex items-center justify-between text-[10px] sm:text-xs text-[#bbf7d0] px-1 mb-1.5">
+          <span class="font-extrabold uppercase tracking-wider">🕒 Chronological Scoring Feed (${filtered.length} plays)</span>
+          <span class="font-mono-num text-[#9ca3af]">${espnFeedMeta.gamesFetched ? `${espnFeedMeta.gamesFetched} NFL games • ` : ''}Newest first</span>
+        </div>
+      `;
+
+      content.innerHTML = `${heroHtml}${chartHtml}${feedHeaderHtml}<div class="space-y-1">${timelineRows}</div>${footerHtml}`;
+    }
+
     function renderLineupBoard(data, sim) {
       const subpicker = document.getElementById('lineup-subpicker-bar');
       const content = document.getElementById('lineup-board-content');
@@ -1157,6 +2030,18 @@
       const lb = sim.leaderboard;
       const slots = data.league.starterSlots || [];
       const slotShort = (s) => s === 'SUPER_FLEX' ? 'SFLX' : (s === 'IDP_FLEX' ? 'IDP' : (s === 'FLEX' ? 'FLX' : s));
+
+      // MODE 4: TOP 3 SCORERS PER TEAM
+      if (lineupViewMode === 'top3') {
+        renderTop3ScorersView(data, sim, subpicker, content, slotShort);
+        return;
+      }
+
+      // MODE 5: LIVE RECENT SCORERS TIMELINE OVER TIME
+      if (lineupViewMode === 'feed') {
+        renderLiveFeedView(data, sim, subpicker, content, slotShort);
+        return;
+      }
 
       // Initialize default Compare-2 (#2 vs #3 Bubble Battle!) and Single Team (#1)
       if (!compareLeftId || !lb.some((t) => t.rosterId === compareLeftId)) compareLeftId = (lb[1] || lb[0]).rosterId;
@@ -1662,7 +2547,13 @@
         lastKnownNflWeek = data.league.currentNflWeek;
         currentState = data;
         currentPlayInSim = window.SleeperTrackerEngine.runPlayInSimulation(data.rostersData, PLAYIN_ROSTER_IDS, 2, 10000);
+        captureLiveStarterDeltas(currentState, currentPlayInSim);
         renderAll(currentState, currentPlayInSim);
+        // Kick off non-blocking ESPN play-by-play feed sync when viewing Live Feed or while games are live
+        const anyLiveStarter = currentPlayInSim.leaderboard.some((t) => t.playersInProgress > 0);
+        if (lineupViewMode === 'feed' || anyLiveStarter) {
+          refreshEspnFeed(force);
+        }
         countdownSec = 10;
       } catch (err) {
         console.error('Failed to fetch play-in live state:', err);
@@ -1679,6 +2570,7 @@
       if (el) el.textContent = `${countdownSec}s`;
     }, 1000);
 
+    livePollEvents = loadPersistedLiveEvents(selectedWeek);
     switchTab(activeTab);
     fetchLiveState(false);
   </script>

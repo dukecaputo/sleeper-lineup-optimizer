@@ -969,6 +969,21 @@
       marketImpliedPregame = marketWeight * vegasMarketProj + (1 - marketWeight) * customLeaguePregameProj;
     }
 
+    const LIVE_STAT_KEYS = [
+      'pass_att', 'pass_cmp', 'pass_yd', 'pass_td', 'pass_int', 'pass_2pt',
+      'rush_att', 'rush_yd', 'rush_td', 'rush_2pt',
+      'rec_tgt', 'rec', 'rec_yd', 'rec_td', 'rec_2pt',
+      'fum_lost',
+      'idp_tkl', 'idp_tkl_solo', 'idp_tkl_ast', 'idp_tkl_loss',
+      'idp_sack', 'idp_int', 'idp_pass_def', 'idp_ff', 'idp_fum_rec', 'idp_def_td', 'idp_qb_hit'
+    ];
+    const cleanLiveStats = {};
+    for (const k of LIVE_STAT_KEYS) {
+      const v = Number(liveStats[k] || 0);
+      if (v !== 0) cleanLiveStats[k] = v;
+    }
+    const statSummary = formatLiveStatLine(pos, cleanLiveStats);
+
     const isBye = String(playerId) === '0' || !gameState || gameState.status === 'bye' || (!opponent && (!gameState || !gameState.homeTeam));
     if (isBye || gameState.status === 'complete') {
       const finalStatus = isBye ? 'bye' : 'complete';
@@ -982,6 +997,8 @@
         team,
         opponent,
         isHome,
+        liveStats: isBye ? {} : cleanLiveStats,
+        statSummary: isBye ? '' : statSummary,
         injuryStatus,
         gameStatus: finalStatus,
         isLocked: finalStatus === 'complete',
@@ -1218,6 +1235,8 @@
       team,
       opponent,
       isHome,
+      liveStats: cleanLiveStats,
+      statSummary,
       injuryStatus,
       gameStatus: gameState.status,
       isLocked: gameState.status === 'in_game' || gameState.status === 'complete',
@@ -2065,6 +2084,503 @@
       },
       leaderboard,
       advancingPairs
+    };
+  }
+
+  /**
+   * Compact human-readable stat line for Top-3 scorer cards & live feed.
+   */
+  function formatLiveStatLine(pos, s) {
+    if (!s) return '';
+    const parts = [];
+    const isIdp = ['DL', 'LB', 'DB'].includes(pos);
+    if (isIdp) {
+      const tkl = Number(s.idp_tkl || ((s.idp_tkl_solo || 0) + (s.idp_tkl_ast || 0)) || 0);
+      if (tkl) parts.push(`${tkl} tkl`);
+      if (s.idp_sack) parts.push(`${s.idp_sack} sk`);
+      if (s.idp_int) parts.push(`${s.idp_int} INT`);
+      if (s.idp_pass_def) parts.push(`${s.idp_pass_def} PD`);
+      if (s.idp_ff) parts.push(`${s.idp_ff} FF`);
+      if (s.idp_fum_rec) parts.push(`${s.idp_fum_rec} FR`);
+      if (s.idp_tkl_loss) parts.push(`${s.idp_tkl_loss} TFL`);
+      if (s.idp_def_td) parts.push(`${s.idp_def_td} TD`);
+      return parts.slice(0, 4).join(' • ');
+    }
+    if (pos === 'QB') {
+      if (s.pass_yd || s.pass_cmp) parts.push(`${Math.round(s.pass_yd || 0)} py`);
+      if (s.pass_td) parts.push(`${s.pass_td} pTD`);
+      if (s.pass_int) parts.push(`${s.pass_int} INT`);
+      if (s.rush_yd) parts.push(`${Math.round(s.rush_yd)} ry`);
+      if (s.rush_td) parts.push(`${s.rush_td} rTD`);
+      if (s.fum_lost) parts.push(`${s.fum_lost} FL`);
+      return parts.slice(0, 4).join(' • ');
+    }
+    if (s.rush_yd || s.rush_att || s.rush_td) {
+      if (s.rush_yd || s.rush_att) parts.push(`${Math.round(s.rush_yd || 0)} ry`);
+      if (s.rush_td) parts.push(`${s.rush_td} rTD`);
+    }
+    if (s.rec || s.rec_yd || s.rec_td) {
+      if (s.rec) parts.push(`${s.rec} rec`);
+      if (s.rec_yd) parts.push(`${Math.round(s.rec_yd)} yd`);
+      if (s.rec_td) parts.push(`${s.rec_td} TD`);
+    }
+    if (s.pass_td) parts.push(`${s.pass_td} pTD`);
+    if (s.fum_lost) parts.push(`${s.fum_lost} FL`);
+    return parts.slice(0, 4).join(' • ');
+  }
+
+  /**
+   * Infer a concise play description when a starter's Sleeper liveStats change between 10s polls.
+   */
+  function describeLiveStatDelta(pos, prevStats, nextStats, deltaPts) {
+    const p = prevStats || {};
+    const n = nextStats || {};
+    const d = (k) => Number(n[k] || 0) - Number(p[k] || 0);
+
+    const bits = [];
+    let playType = deltaPts < 0 ? 'TURNOVER' : 'SCORE';
+
+    if (d('pass_td') > 0) {
+      const yds = Math.round(d('pass_yd'));
+      bits.push(yds > 0 ? `${yds} yd Pass TD` : `Pass TD`);
+      playType = 'TD';
+    } else if (d('rush_td') > 0) {
+      const yds = Math.round(d('rush_yd'));
+      bits.push(yds > 0 ? `${yds} yd Rush TD` : `Rush TD`);
+      playType = 'TD';
+    } else if (d('rec_td') > 0) {
+      const yds = Math.round(d('rec_yd'));
+      bits.push(yds > 0 ? `${yds} yd Rec TD` : `Rec TD`);
+      playType = 'TD';
+    } else if (d('idp_def_td') > 0) {
+      bits.push('Defensive TD!');
+      playType = 'TD';
+    } else {
+      if (d('rec') > 0 || d('rec_yd') !== 0) {
+        const recD = d('rec');
+        const ydD = Math.round(d('rec_yd'));
+        if (recD > 0 && ydD !== 0) bits.push(`${recD} rec, ${ydD} yd${Math.abs(ydD) === 1 ? '' : 's'}`);
+        else if (recD > 0) bits.push(`${recD} rec`);
+        else bits.push(`${ydD >= 0 ? '+' : ''}${ydD} rec yds`);
+        playType = 'REC';
+      }
+      if (d('rush_yd') !== 0 || d('rush_att') > 0) {
+        const ydD = Math.round(d('rush_yd'));
+        bits.push(`${ydD} yd rush`);
+        if (playType === 'SCORE') playType = 'RUSH';
+      }
+      if (d('pass_yd') !== 0) {
+        const ydD = Math.round(d('pass_yd'));
+        bits.push(`${ydD} yd pass`);
+        if (playType === 'SCORE') playType = 'PASS';
+      }
+    }
+
+    if (d('pass_2pt') > 0 || d('rush_2pt') > 0 || d('rec_2pt') > 0) {
+      bits.push('2-Pt Conv');
+      if (playType === 'SCORE') playType = 'TD';
+    }
+    if (d('pass_int') > 0) { bits.push('Interception'); playType = 'TURNOVER'; }
+    if (d('fum_lost') > 0) { bits.push('Fumble Lost'); playType = 'TURNOVER'; }
+    if (d('idp_int') > 0) { bits.push('Interception!'); playType = 'INT'; }
+    if (d('idp_sack') > 0) { bits.push(d('idp_sack') >= 1 ? 'Sack' : 'Half Sack'); playType = 'SACK'; }
+    if (d('idp_ff') > 0) { bits.push('Forced Fumble'); if (playType === 'SCORE') playType = 'INT'; }
+    if (d('idp_fum_rec') > 0) { bits.push('Fumble Rec'); if (playType === 'SCORE') playType = 'INT'; }
+    if (d('idp_pass_def') > 0) { bits.push('Pass Defended'); if (playType === 'SCORE') playType = 'PD'; }
+    const tklD = d('idp_tkl') || (d('idp_tkl_solo') + d('idp_tkl_ast'));
+    if (tklD > 0) {
+      bits.push(tklD === 1 ? 'Tackle' : `${tklD} Tackles`);
+      if (playType === 'SCORE') playType = 'TKL';
+    }
+    if (d('idp_tkl_loss') > 0 && d('idp_sack') <= 0) bits.push('TFL');
+    if (d('idp_qb_hit') > 0 && d('idp_sack') <= 0) bits.push('QB Hit');
+
+    return {
+      playType,
+      playLabel: bits.length ? bits.join(' • ') : (deltaPts >= 0 ? 'Live Score Update' : 'Stat Correction')
+    };
+  }
+
+  // Persistent cache for completed ESPN play-by-play game summaries (never needs re-fetching once FINAL)
+  const completedEspnSummaryCache = new Map();
+
+  function buildStarterMatchPatterns(starter) {
+    const cleanFull = String(starter.fullName || '')
+      .replace(/\b(Jr\.?|Sr\.?|II|III|IV|V)\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const parts = cleanFull.split(' ');
+    const first = parts[0] || '';
+    const last = parts.slice(1).join(' ') || first;
+    const esc = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const firstInit = first.charAt(0);
+    const firstTwo = first.slice(0, 2);
+    // ESPN play-by-play uses "F.LastName", "Fi.LastName", or "First LastName" (in scoringPlays)
+    const patterns = [];
+    if (firstInit && last) {
+      patterns.push(new RegExp(`\\b${esc(firstInit)}\\.\\s*${esc(last)}(?![A-Za-z])`, 'i'));
+      if (firstTwo.length === 2) {
+        patterns.push(new RegExp(`\\b${esc(firstTwo)}\\.\\s*${esc(last)}(?![A-Za-z])`, 'i'));
+      }
+      // Handle hyphenated or spaced last names like "A.St. Brown" or "J.Smith-Njigba"
+      const lastNoSpace = last.replace(/\s+/g, '\\s*');
+      if (lastNoSpace !== esc(last)) {
+        patterns.push(new RegExp(`\\b${esc(firstInit)}\\.\\s*${lastNoSpace}(?![A-Za-z])`, 'i'));
+      }
+      if (first.length >= 2) {
+        patterns.push(new RegExp(`\\b${esc(first)}\\s+${esc(last)}(?![A-Za-z])`, 'i'));
+      }
+    }
+    return {
+      firstInit: firstInit.toUpperCase(),
+      lastName: last,
+      patterns
+    };
+  }
+
+  function matchesStarterInSegment(segment, meta) {
+    if (!segment || !meta || !meta.patterns.length) return false;
+    for (const rx of meta.patterns) {
+      if (rx.test(segment)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Fetch chronological scoring plays across all started/finished NFL games involving the 4 Play-In
+   * teams' starters via ESPN's public CORS-enabled scoreboard + game summary play-by-play endpoints.
+   * Gives instant backfill when opening the Play-In tracker mid-game or reviewing past weeks!
+   */
+  async function fetchPlayInRecentScorers(week, rostersData, playInRosterIds = [10, 4, 9, 5], scoringSettings = {}, forceRefresh = false) {
+    const idSet = new Set(playInRosterIds.map(Number));
+    const ss = scoringSettings || {};
+    const wPassYd = ss.pass_yd ?? 0.04;
+    const wPassTd = ss.pass_td ?? 4.0;
+    const wPassInt = ss.pass_int ?? -2.0;
+    const wPass2pt = ss.pass_2pt ?? 2.0;
+    const wRushYd = ss.rush_yd ?? 0.1;
+    const wRushTd = ss.rush_td ?? 6.0;
+    const wRush2pt = ss.rush_2pt ?? 2.0;
+    const wRec = ss.rec ?? 0.5;
+    const wRecYd = ss.rec_yd ?? 0.1;
+    const wRecTd = ss.rec_td ?? 6.0;
+    const wRec2pt = ss.rec_2pt ?? 2.0;
+    const wFumLost = ss.fum_lost ?? -2.0;
+    const wTkl = (ss.idp_tkl ?? 0.5) + (ss.idp_tkl_solo ?? 0);
+    const wTklAst = (ss.idp_tkl ?? 0.5) + (ss.idp_tkl_ast ?? 0);
+    const wTfl = ss.idp_tkl_loss ?? 0.5;
+    const wSack = ss.idp_sack ?? 3.0;
+    const wInt = ss.idp_int ?? 4.0;
+    const wPd = ss.idp_pass_def ?? 2.5;
+    const wFf = ss.idp_ff ?? 3.0;
+    const wFr = ss.idp_fum_rec ?? 2.0;
+    const wDefTd = ss.idp_def_td ?? 6.0;
+
+    // Collect all starters from the 4 play-in teams that have actually started or finished a game
+    const startersByTeam = new Map();
+    let hasAnyStartedGame = false;
+    for (const r of (rostersData || [])) {
+      if (!idSet.has(Number(r.rosterId))) continue;
+      for (const p of (r.starters || [])) {
+        if (!p || !p.playerId || String(p.playerId) === '0' || !p.team || p.team === 'FA') continue;
+        if (p.gameStatus === 'in_game' || p.gameStatus === 'complete') hasAnyStartedGame = true;
+        const tm = normalizeTeamCode(p.team);
+        if (!startersByTeam.has(tm)) startersByTeam.set(tm, []);
+        startersByTeam.get(tm).push({
+          rosterId: Number(r.rosterId),
+          player: p,
+          isIdp: ['DL', 'LB', 'DB'].includes(p.canonicalPos || canonicalPos(p.position)),
+          matchMeta: buildStarterMatchPatterns(p)
+        });
+      }
+    }
+
+    if (!hasAnyStartedGame) {
+      return { events: [], gamesFetched: 0, liveGamesCount: 0 };
+    }
+
+    const sbUrl = `${ESPN_SCOREBOARD_URL}?seasontype=2&week=${Number(week)}`;
+    const sbTtl = forceRefresh ? 0 : 20000;
+    const board = await fetchJson(sbUrl, {}, sbTtl).catch(() => null);
+    if (!board || !Array.isArray(board.events)) {
+      return { events: [], gamesFetched: 0, liveGamesCount: 0 };
+    }
+
+    // Filter to started/completed games that feature at least one play-in starter
+    const targetGames = [];
+    let liveGamesCount = 0;
+    for (const ev of board.events) {
+      const comp = ev.competitions?.[0];
+      if (!comp || !Array.isArray(comp.competitors)) continue;
+      const state = comp.status?.type?.state || ev.status?.type?.state || 'pre';
+      if (state === 'pre') continue;
+      const home = comp.competitors.find((c) => c.homeAway === 'home');
+      const away = comp.competitors.find((c) => c.homeAway === 'away');
+      const homeAbbr = normalizeTeamCode(home?.team?.abbreviation || '');
+      const awayAbbr = normalizeTeamCode(away?.team?.abbreviation || '');
+      if (!startersByTeam.has(homeAbbr) && !startersByTeam.has(awayAbbr)) continue;
+      const isFinal = state === 'post';
+      if (!isFinal) liveGamesCount++;
+      targetGames.push({
+        eventId: String(ev.id),
+        homeAbbr,
+        awayAbbr,
+        isFinal,
+        startMs: ev.date ? Date.parse(ev.date) : Date.now()
+      });
+    }
+
+    if (!targetGames.length) {
+      return { events: [], gamesFetched: 0, liveGamesCount: 0 };
+    }
+
+    const summaries = await Promise.all(
+      targetGames.map(async (g) => {
+        if (g.isFinal && completedEspnSummaryCache.has(g.eventId)) {
+          return { game: g, summary: completedEspnSummaryCache.get(g.eventId) };
+        }
+        const sumUrl = `https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=${g.eventId}`;
+        const summary = await fetchJson(sumUrl, {}, g.isFinal ? 3600000 : (forceRefresh ? 0 : 18000)).catch(() => null);
+        if (g.isFinal && summary && (summary.drives?.previous?.length || summary.scoringPlays?.length)) {
+          completedEspnSummaryCache.set(g.eventId, summary);
+        }
+        return { game: g, summary };
+      })
+    );
+
+    const events = [];
+    const seenKeys = new Set();
+
+    for (const { game: g, summary } of summaries) {
+      if (!summary) continue;
+      const drives = [
+        ...(summary.drives?.previous || []),
+        ...(summary.drives?.current ? [summary.drives.current] : [])
+      ];
+
+      let playSeq = 0;
+      for (const drive of drives) {
+        const driveTeamRaw = drive.team?.abbreviation || '';
+        const offTeam = normalizeTeamCode(driveTeamRaw);
+        const defTeam = offTeam === g.homeAbbr ? g.awayAbbr : (offTeam === g.awayAbbr ? g.homeAbbr : '');
+        const offStarters = startersByTeam.get(offTeam) || [];
+        const defStarters = startersByTeam.get(defTeam) || [];
+        if (!offStarters.length && !defStarters.length) continue;
+
+        for (const play of (drive.plays || [])) {
+          playSeq++;
+          const txt = String(play.text || '').trim();
+          const typeTxt = String(play.type?.text || '');
+          if (!txt) continue;
+          if (/NO PLAY|reversed by replay|challenged.*reversed/i.test(txt)) continue;
+          if (/^(Timeout|Official Timeout|End Period|End of Half|End of Game|Two-Minute Warning|Penalty|Kickoff|Extra Point|Field Goal|Punt)/i.test(typeTxt)) {
+            continue;
+          }
+
+          const q = Number(play.period?.number || 1);
+          const clk = String(play.clock?.displayValue || '0:00');
+          const yds = Number(play.statYardage || 0);
+          const isTd = Boolean(play.scoringPlay) && /TOUCHDOWN/i.test(txt) && !/extra point|two-point/i.test(typeTxt);
+          const is2ptSuccess = /TWO-POINT CONVERSION/i.test(txt) && /ATTEMPT SUCCEEDS/i.test(txt);
+          const isSack = /Sack/i.test(typeTxt) || /\bsacked\b/i.test(txt);
+          const isInt = /Interception/i.test(typeTxt) || /\bINTERCEPTED\b/.test(txt);
+          const isPassPlay = !isSack && (/Pass/i.test(typeTxt) || /\bpass\b/i.test(txt));
+          const isIncomplete = /Incompletion/i.test(typeTxt) || /\bpass incomplete\b/i.test(txt);
+          const isRushPlay = !isPassPlay && !isSack && !isInt && (/Rush|Scramble/i.test(typeTxt) || /\b(left|right|up the middle|scrambles|rushes)\b/i.test(txt));
+          const isFumble = /\bFUMBLES\b/i.test(txt);
+
+          const tsMs = play.wallclock ? Date.parse(play.wallclock) : (g.startMs + playSeq * 35000);
+          const awaySc = play.awayScore ?? 0;
+          const homeSc = play.homeScore ?? 0;
+          const gameLabel = `${g.awayAbbr} ${awaySc}-${homeSc} ${g.homeAbbr}`;
+
+          // Strip leading formation parentheses like "(Shotgun) " or "(No Huddle, Shotgun) "
+          const stripped = txt.replace(/^(\([^)]*\)\s*)+/, '').trim();
+          // Extract trailing defender parentheses (tacklers, sackers, pass-defenders)
+          const parenMatches = Array.from(stripped.matchAll(/\(([^)]+)\)/g)).map((m) => m[1]);
+          const defenderParenText = parenMatches.join('; ');
+          const beforeMainParen = stripped.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+
+          const pushEvent = (stObj, ptsDelta, playType, playLabel) => {
+            const rounded = Number(ptsDelta.toFixed(2));
+            if (Math.abs(rounded) < 0.05) return;
+            const key = `${g.eventId}_${play.id || playSeq}_${stObj.rosterId}_${stObj.player.playerId}_${playType}`;
+            if (seenKeys.has(key)) return;
+            seenKeys.add(key);
+            events.push({
+              id: key,
+              source: 'espn',
+              timestampMs: Number.isFinite(tsMs) ? tsMs : Date.now(),
+              quarter: q,
+              clock: clk,
+              gameLabel,
+              rosterId: stObj.rosterId,
+              playerId: String(stObj.player.playerId),
+              fullName: stObj.player.fullName,
+              shortName: stObj.player.shortName,
+              position: stObj.player.position,
+              slot: stObj.player.slot,
+              team: stObj.player.team,
+              currentPts: stObj.player.currentPts,
+              ptsDelta: rounded,
+              playType,
+              playLabel,
+              playText: txt.length > 140 ? txt.slice(0, 137) + '...' : txt
+            });
+          };
+
+          // 1) OFFENSIVE STARTERS ON `offTeam`
+          if (offStarters.length) {
+            if (is2ptSuccess) {
+              if (/\bpass\b/i.test(stripped)) {
+                const passIdx = stripped.search(/\bpass\b/i);
+                const passerSeg = stripped.slice(0, passIdx);
+                const recSeg = stripped.slice(passIdx);
+                for (const st of offStarters) {
+                  if (st.isIdp) continue;
+                  if (matchesStarterInSegment(passerSeg, st.matchMeta)) {
+                    pushEvent(st, wPass2pt, 'TD', '2-Pt Pass Conv');
+                  } else if (matchesStarterInSegment(recSeg, st.matchMeta)) {
+                    pushEvent(st, wRec2pt, 'TD', '2-Pt Rec Conv');
+                  }
+                }
+              } else {
+                for (const st of offStarters) {
+                  if (st.isIdp) continue;
+                  if (matchesStarterInSegment(beforeMainParen, st.matchMeta)) {
+                    pushEvent(st, wRush2pt, 'TD', '2-Pt Rush Conv');
+                  }
+                }
+              }
+            } else if (isInt) {
+              const passIdx = stripped.search(/\bpass\b/i);
+              const passerSeg = passIdx > 0 ? stripped.slice(0, passIdx) : stripped.slice(0, 40);
+              for (const st of offStarters) {
+                if (st.isIdp) continue;
+                if (matchesStarterInSegment(passerSeg, st.matchMeta)) {
+                  pushEvent(st, wPassInt, 'TURNOVER', 'Interception');
+                }
+              }
+            } else if (isPassPlay && !isIncomplete) {
+              const passIdx = stripped.search(/\bpass\b/i);
+              const passerSeg = passIdx > 0 ? stripped.slice(0, passIdx) : '';
+              const afterPass = passIdx >= 0 ? stripped.slice(passIdx) : stripped;
+              const toMatch = afterPass.match(/\bto\s+(.+?)(?=\s+(?:to|at|for|pushed|ran|out|ob|FUMBLES|,|\()|$)/i);
+              const receiverSeg = toMatch ? toMatch[1] : afterPass.replace(/\([^)]*\)/g, '');
+              const lostToDef = isFumble && new RegExp(`RECOVERED by\\s+${defTeam}\\b`, 'i').test(txt);
+
+              for (const st of offStarters) {
+                if (st.isIdp) continue;
+                if (matchesStarterInSegment(passerSeg, st.matchMeta)) {
+                  const pts = yds * wPassYd + (isTd ? wPassTd : 0);
+                  pushEvent(st, pts, isTd ? 'TD' : 'PASS', isTd ? `${yds} yd Pass TD` : `${yds} yd Pass`);
+                } else if (matchesStarterInSegment(receiverSeg, st.matchMeta)) {
+                  const pts = wRec + yds * wRecYd + (isTd ? wRecTd : 0) + (lostToDef ? wFumLost : 0);
+                  const lbl = isTd
+                    ? `${yds} yd Rec TD`
+                    : (lostToDef ? `${yds} yd Rec + Fum Lost` : `${yds} yd Rec`);
+                  pushEvent(st, pts, isTd ? 'TD' : (lostToDef ? 'TURNOVER' : 'REC'), lbl);
+                }
+              }
+            } else if (isRushPlay) {
+              const rusherSeg = beforeMainParen.split(/\b(?:left|right|up the middle|scrambles|kneels|rushes|for|to)\b/i)[0] || beforeMainParen.slice(0, 45);
+              const lostToDef = isFumble && new RegExp(`RECOVERED by\\s+${defTeam}\\b`, 'i').test(txt);
+              for (const st of offStarters) {
+                if (st.isIdp) continue;
+                if (matchesStarterInSegment(rusherSeg, st.matchMeta)) {
+                  const pts = yds * wRushYd + (isTd ? wRushTd : 0) + (lostToDef ? wFumLost : 0);
+                  const lbl = isTd
+                    ? `${yds} yd Rush TD`
+                    : (lostToDef ? `${yds} yd Rush + Fum Lost` : `${yds} yd Rush`);
+                  pushEvent(st, pts, isTd ? 'TD' : (lostToDef ? 'TURNOVER' : 'RUSH'), lbl);
+                }
+              }
+            } else if (isSack && isFumble) {
+              const lostToDef = new RegExp(`RECOVERED by\\s+${defTeam}\\b`, 'i').test(txt);
+              if (lostToDef) {
+                const qbSeg = beforeMainParen.split(/\bsacked\b/i)[0] || '';
+                for (const st of offStarters) {
+                  if (st.isIdp) continue;
+                  if (matchesStarterInSegment(qbSeg, st.matchMeta)) {
+                    pushEvent(st, wFumLost, 'TURNOVER', 'Sack Fumble Lost');
+                  }
+                }
+              }
+            }
+          }
+
+          // 2) DEFENSIVE (IDP) STARTERS ON `defTeam`
+          if (defStarters.length) {
+            for (const st of defStarters) {
+              if (!st.isIdp) continue;
+              let pts = 0;
+              const tags = [];
+              let pType = 'TKL';
+
+              if (isInt) {
+                const intMatch = txt.match(/INTERCEPTED by\s+([^.(]+)/i);
+                if (intMatch && matchesStarterInSegment(intMatch[1], st.matchMeta)) {
+                  pts += wInt;
+                  tags.push('INT');
+                  pType = 'INT';
+                  if (isTd) { pts += wDefTd; tags.push('Pick-6 TD!'); pType = 'TD'; }
+                }
+              } else if (isSack) {
+                if (matchesStarterInSegment(defenderParenText, st.matchMeta)) {
+                  const isSplit = /split by|;|and/i.test(defenderParenText);
+                  pts += (isSplit ? 0.5 * wSack + wTklAst : wSack + wTkl);
+                  tags.push(isSplit ? 'Half Sack' : `Sack (${yds} yds)`);
+                  pType = 'SACK';
+                }
+              } else if (isPassPlay && isIncomplete) {
+                if (matchesStarterInSegment(defenderParenText, st.matchMeta)) {
+                  pts += wPd;
+                  tags.push('Pass Defended');
+                  pType = 'PD';
+                }
+              } else if ((isPassPlay && !isIncomplete) || isRushPlay) {
+                if (matchesStarterInSegment(defenderParenText, st.matchMeta)) {
+                  const isAssist = /;|,/.test(defenderParenText);
+                  pts += isAssist ? wTklAst : wTkl;
+                  if (isRushPlay && yds < 0) {
+                    pts += wTfl;
+                    tags.push(`TFL (${yds} yds)`);
+                  } else {
+                    tags.push(isAssist ? 'Ast Tackle' : 'Tackle');
+                  }
+                }
+              }
+
+              if (isFumble) {
+                const ffMatch = txt.match(/FUMBLES\s*\(([^)]+)\)/i);
+                if (ffMatch && matchesStarterInSegment(ffMatch[1], st.matchMeta)) {
+                  pts += wFf;
+                  tags.push('Forced Fumble');
+                  pType = 'INT';
+                }
+                const frMatch = txt.match(/RECOVERED by\s+[A-Z]{2,3}-([^.,(\s]+(?:\s+[^.,(\s]+)?)/i);
+                if (frMatch && matchesStarterInSegment(frMatch[1], st.matchMeta)) {
+                  pts += wFr;
+                  tags.push('Fumble Rec');
+                  pType = 'INT';
+                  if (isTd) { pts += wDefTd; tags.push('Fum Ret TD!'); pType = 'TD'; }
+                }
+              }
+
+              if (pts >= 0.05) {
+                pushEvent(st, pts, pType, tags.join(' + '));
+              }
+            }
+          }
+        }
+      }
+    }
+
+    events.sort((a, b) => b.timestampMs - a.timestampMs);
+    return {
+      events,
+      gamesFetched: targetGames.length,
+      liveGamesCount
     };
   }
 
@@ -3973,7 +4489,8 @@
           1: league.metadata?.division_1 || 'Division 1',
           2: league.metadata?.division_2 || 'Division 2'
         },
-        starterSlots
+        starterSlots,
+        scoringSettings
       },
       nflGames: allGames
     };
@@ -4199,7 +4716,8 @@
           1: league.metadata?.division_1 || 'Division 1',
           2: league.metadata?.division_2 || 'Division 2'
         },
-        starterSlots
+        starterSlots,
+        scoringSettings
       },
       nflGames: allGames
     };
@@ -5491,6 +6009,9 @@
     applyAutoSubForByeOrOut,
     runJointLeagueSimulation,
     runPlayInSimulation,
+    fetchPlayInRecentScorers,
+    formatLiveStatLine,
+    describeLiveStatDelta,
     runSimulationLineupOptimizer,
     analyzeWaiverIdpUpgrades,
     computePairwisePlayerCorrelation,
