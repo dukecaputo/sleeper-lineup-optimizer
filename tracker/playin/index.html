@@ -1,0 +1,1686 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FORTEBALL PLAY-IN — Week 14 4-Way Playoff Tracker</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="../engine.js?v=20261201_playin_v1"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Oswald:wght@600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap');
+
+    :root {
+      --fc-header-top: #23a942;
+      --fc-header-mid: #14892f;
+      --fc-header-bot: #0b631d;
+      --fc-turf-light: #205c16;
+      --fc-turf-mid: #15400e;
+      --fc-turf-dark: #0b2407;
+      --fc-gold: #e8c500;
+      --fc-lime: #4ee468;
+      --fc-red: #d91b1b;
+    }
+
+    body {
+      background: radial-gradient(circle at 68% 22%, #226018 0%, #143d0e 52%, #0a2006 100%);
+      background-attachment: fixed;
+      color: #eef2f5;
+      font-family: Arial, 'Helvetica Neue', Helvetica, 'Inter', sans-serif;
+    }
+
+    .fc-banner-title {
+      font-family: 'Oswald', 'Arial Narrow', Impact, sans-serif;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      text-shadow: 0 2px 3px rgba(0, 0, 0, 0.55);
+    }
+    @media (min-width: 640px) {
+      .fc-banner-title {
+        letter-spacing: 0.13em;
+      }
+    }
+
+    .font-mono-num {
+      font-family: Arial, 'Helvetica Neue', 'JetBrains Mono', sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Classic ESPN FantasyCast Header & Metallic Bars */
+    .fc-green-header {
+      background: linear-gradient(180deg, #24ab44 0%, #168d32 52%, #0c6921 100%);
+      border-top: 1px solid #48d368;
+      border-bottom: 2px solid #042e0c;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+    }
+
+    .fc-subnav-bar {
+      background: linear-gradient(180deg, #1e2024 0%, #0f1012 100%);
+      border-bottom: 1px solid #33373d;
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.5);
+    }
+
+    .fc-tab-active {
+      background: linear-gradient(180deg, #32bd4f 0%, #198c32 55%, #116823 100%);
+      color: #ffffff;
+      border: 1px solid #4fe06d;
+      border-bottom: none;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    }
+
+    .fc-tab-inactive {
+      background: linear-gradient(180deg, #43474d 0%, #26292e 50%, #181a1d 100%);
+      color: #d5dce2;
+      border: 1px solid #52575f;
+      border-bottom: none;
+      text-shadow: 0 1px 1px rgba(0, 0, 0, 0.8);
+    }
+    .fc-tab-inactive:hover {
+      background: linear-gradient(180deg, #52575e 0%, #30343a 50%, #202327 100%);
+      color: #ffffff;
+    }
+
+    .fc-black-pill {
+      background: linear-gradient(180deg, #33363b 0%, #16181b 55%, #0c0d0f 100%);
+      border: 1px solid #063812;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 2px rgba(0, 0, 0, 0.6);
+      color: #ffffff;
+    }
+
+    .fc-metal-card {
+      background: linear-gradient(180deg, #35383e 0%, #22252a 45%, #17191c 55%, #121417 100%);
+      border-top: 1px solid #545961;
+      border-left: 1px solid #3a3e45;
+      border-right: 1px solid #101214;
+      border-bottom: 2px solid #070809;
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.65);
+    }
+
+    .fc-metal-card-in {
+      background: linear-gradient(180deg, #214a1e 0%, #163514 48%, #0f240d 100%);
+      border-top: 1px solid #4fe06d;
+      border-left: 3px solid #4ee468;
+      border-right: 1px solid #235c1e;
+      border-bottom: 2px solid #071706;
+      box-shadow: 0 0 10px rgba(46, 204, 113, 0.22), 0 2px 6px rgba(0, 0, 0, 0.72);
+    }
+
+    .fc-metal-card-out {
+      background: linear-gradient(180deg, #31343a 0%, #202328 48%, #15171b 100%);
+      border-top: 1px solid #4f545c;
+      border-left: 3px solid #64748b;
+      border-right: 1px solid #101214;
+      border-bottom: 2px solid #070809;
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.65);
+    }
+
+    .fc-inset-box {
+      background: linear-gradient(180deg, #0d0f11 0%, #16181c 100%);
+      border-top: 1px solid #060708;
+      border-left: 1px solid #08090b;
+      border-right: 1px solid #2c3036;
+      border-bottom: 1px solid #353a42;
+    }
+
+    .fc-turf-panel {
+      background: linear-gradient(180deg, rgba(24, 71, 17, 0.94) 0%, rgba(14, 45, 10, 0.96) 100%);
+      border: 1px solid #2e6e23;
+      box-shadow: inset 0 1px 0 rgba(114, 230, 128, 0.2), 0 4px 14px rgba(0, 0, 0, 0.65);
+    }
+
+    .fc-player-row {
+      background: linear-gradient(180deg, #2b2e33 0%, #1d1f23 50%, #15171a 100%);
+      border-top: 1px solid #40454d;
+      border-bottom: 1px solid #0a0b0d;
+      border-left: 1px solid #2d3137;
+      border-right: 1px solid #0d0f12;
+    }
+
+    .fc-pos-box {
+      background: linear-gradient(180deg, #32363c 0%, #1d2024 52%, #131518 100%);
+      border-top: 1px solid #4c515a;
+      border-bottom: 1px solid #090a0c;
+      border-left: 1px solid #34383f;
+      border-right: 1px solid #0d0f12;
+      color: #e2e8f0;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+    }
+
+    @keyframes pulseGlow {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+    .live-dot {
+      animation: pulseGlow 1.5s infinite ease-in-out;
+    }
+
+    @keyframes scoreFlash {
+      0% { background: rgba(232, 197, 0, 0.45); }
+      100% { background: transparent; }
+    }
+    .score-updated {
+      animation: scoreFlash 1.8s ease-out;
+    }
+
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: #0d120c; }
+    ::-webkit-scrollbar-thumb { background: #2d4a28; border-radius: 2px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3f6b38; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col pb-16 md:pb-4 selection:bg-[#e8c500]/30 selection:text-[#e8c500]">
+
+  <!-- CLASSIC ESPN FANTASYCAST GREEN BANNER HEADER -->
+  <header class="sticky top-0 z-30 fc-green-header px-1.5 sm:px-5 py-1.5 sm:py-2">
+    <div class="max-w-[1600px] mx-auto flex items-center justify-between gap-1 sm:gap-3">
+      <!-- Left: Crest + Title -->
+      <div class="flex items-center gap-1.5 sm:gap-3 min-w-0">
+        <div class="w-6 h-6 sm:w-11 sm:h-11 shrink-0 flex items-center justify-center drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]">
+          <svg viewBox="0 0 64 64" class="w-6 h-6 sm:w-11 sm:h-11">
+            <defs>
+              <linearGradient id="shieldMetal" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#ffffff"/>
+                <stop offset="50%" stop-color="#cbd5e1"/>
+                <stop offset="100%" stop-color="#64748b"/>
+              </linearGradient>
+              <linearGradient id="shieldGreen" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#0d521c"/>
+                <stop offset="100%" stop-color="#05260b"/>
+              </linearGradient>
+            </defs>
+            <path d="M8 10 L32 4 L56 10 L52 40 C50 51 32 59 32 59 C32 59 14 51 12 40 Z" fill="url(#shieldMetal)" stroke="#041f09" stroke-width="2"/>
+            <path d="M11 12.5 L32 7 L53 12.5 L49.5 39 C47.8 48.5 32 55.5 32 55.5 C32 55.5 16.2 48.5 14.5 39 Z" fill="url(#shieldGreen)" stroke="#1fa33c" stroke-width="1.2"/>
+            <text x="32" y="21" text-anchor="middle" fill="#ffe600" font-family="Arial, sans-serif" font-weight="900" font-size="7.2" letter-spacing="0.6">PLAY-IN</text>
+            <ellipse cx="32" cy="36" rx="13" ry="8.2" fill="#e2e8f0" stroke="#041f09" stroke-width="1.5"/>
+            <path d="M22 36 L42 36 M26 33 L26 39 M30 33 L30 39 M34 33 L34 39 M38 33 L38 39" stroke="#093814" stroke-width="1.4" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="min-w-0 flex items-center gap-2">
+          <h1 class="fc-banner-title text-[14px] sm:text-3xl font-bold text-white leading-none whitespace-nowrap">
+            FORTEBALL PLAY-IN
+          </h1>
+          <span id="season-badge" class="hidden md:inline-block px-2 py-0.5 text-[11px] font-bold rounded bg-[#073b12] text-[#ffe600] border border-[#e8c500]/50 font-mono-num shrink-0">
+            Week 14 • Top 2 of 4 Advance
+          </span>
+        </div>
+      </div>
+
+      <!-- Top Right Controls: Compact Wk Selector + vs Sleeper + Sync -->
+      <div class="flex items-center gap-1 sm:gap-2 shrink-0">
+        <div class="fc-black-pill px-1 sm:px-2.5 py-0.5 sm:py-1 rounded flex items-center gap-0.5 sm:gap-1 text-[9.5px] sm:text-xs shrink-0">
+          <label for="week-select" class="text-[#9ae6b4] font-bold uppercase text-[9px] sm:text-[10px]">Wk:</label>
+          <select id="week-select" onchange="onWeekChange()" class="bg-transparent text-[9.5px] sm:text-xs font-bold text-white focus:outline-none cursor-pointer">
+          </select>
+        </div>
+
+        <button onclick="toggleComparisonMode()" id="compare-toggle-btn"
+                class="fc-black-pill px-1 sm:px-2.5 py-0.5 sm:py-1 rounded text-[9.5px] sm:text-xs font-semibold flex items-center gap-0.5 sm:gap-1 shrink-0" title="Toggle vs Sleeper Projection Comparison">
+          <span class="hidden sm:inline">vs </span><span>Slp:</span>
+          <span id="compare-state-label" class="font-bold text-[#ffe600]">ON</span>
+        </button>
+
+        <button onclick="fetchLiveState(true)" class="fc-black-pill px-1 sm:px-2.5 py-0.5 sm:py-1 rounded text-[9.5px] sm:text-xs font-bold flex items-center gap-0.5 sm:gap-1 shrink-0 hover:border-[#ffe600]" title="Sync Live Sleeper Scores Now">
+          <span id="poll-indicator" class="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#ffe600] live-dot"></span>
+          <span class="hidden sm:inline">Sync (</span><span class="font-mono-num" id="countdown-label">10s</span><span class="hidden sm:inline">)</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- CLASSIC ESPN FANTASYCAST SUB-NAVIGATION BAR -->
+  <div class="fc-subnav-bar px-2 sm:px-5 pt-1.5">
+    <div class="max-w-[1600px] mx-auto flex flex-wrap items-end justify-between gap-1.5">
+      <!-- Left: Play-In Key (Desktop) -->
+      <div class="hidden lg:flex items-center gap-3 text-[11px] font-bold tracking-wide text-[#cbd5e1] pb-1.5">
+        <span class="text-[#ffe600] uppercase">4-WAY PLAY-IN:</span>
+        <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#4ee468]"></span><span>Garrett</span></span>
+        <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#c084fc]"></span><span>Tim</span></span>
+        <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#38bdf8]"></span><span>Joe</span></span>
+        <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#f59e0b]"></span><span>Chris</span></span>
+      </div>
+
+      <!-- Center: Classic Beveled Folder Tabs -->
+      <div class="flex items-end gap-1 overflow-x-auto no-scrollbar w-full sm:w-auto">
+        <button onclick="switchTab('race')" id="tab-btn-race" class="fc-tab-active px-3 sm:px-4 py-1.5 rounded-t text-[11px] sm:text-xs font-extrabold uppercase tracking-wider flex items-center gap-1 shrink-0">
+          <span>LIVE RACE ▾</span>
+        </button>
+        <button onclick="switchTab('odds')" id="tab-btn-odds" class="fc-tab-inactive px-3 sm:px-4 py-1.5 rounded-t text-[11px] sm:text-xs font-extrabold uppercase tracking-wider flex items-center gap-1 shrink-0">
+          <span>ODDS &amp; PAIRS</span>
+        </button>
+        <button onclick="switchTab('games')" id="tab-btn-games" class="fc-tab-inactive px-3 sm:px-4 py-1.5 rounded-t text-[11px] sm:text-xs font-extrabold uppercase tracking-wider shrink-0">
+          <span>NFL GAMES</span>
+        </button>
+      </div>
+
+      <!-- Far Right: Full League Tracker Link + Badge -->
+      <div class="hidden md:flex items-center gap-2.5 pb-1.5 text-[10px] text-[#9ca3af]">
+        <a href="../" class="text-[#86efac] hover:text-[#ffe600] font-bold underline">← Full League Tracker</a>
+        <span class="px-1.5 py-0.5 rounded-sm bg-[#d91b1b] text-white font-black tracking-wider uppercase shadow">TOP 2 ADVANCE</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- LIVE NFL SCOREBOARD STRIP (Hidden on compact phones so 4-Way Standings are immediately visible) -->
+  <div class="hidden sm:block bg-[#0e1012] border-b border-[#2a2e34] px-2.5 sm:px-5 py-1 overflow-x-auto no-scrollbar">
+    <div id="nfl-ticker" class="max-w-[1600px] mx-auto flex items-center gap-2 min-w-max">
+      <span class="text-xs text-slate-400">Syncing Week 14 NFL games &amp; play-in rosters from Sleeper...</span>
+    </div>
+  </div>
+
+  <!-- PRE-WEEK-14 PREVIEW NOTICE (Auto-shown only before Week 14 kicks off when BYE/OUT placeholders exist) -->
+  <div id="preview-mode-banner" class="hidden max-w-[1600px] w-full mx-auto px-2 sm:px-5 pt-1.5">
+    <div class="bg-[#2a2107]/90 border border-[#e8c500]/55 rounded px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#fef08a]">
+      <div class="flex items-center gap-1.5 min-w-0">
+        <span>📅</span>
+        <span id="preview-banner-text" class="truncate sm:whitespace-normal">
+          <strong>Week 14 Preview Mode:</strong> Auto-filling BYE/OUT placeholders from bench until managers set Week 14 lineups.
+        </span>
+      </div>
+      <button onclick="togglePreviewAutoSub()" id="preview-autosub-btn" class="px-2 py-0.5 rounded bg-black/50 border border-[#e8c500]/60 text-[10px] font-extrabold text-[#ffe600] hover:bg-black/75 shrink-0">
+        Showing Auto-Filled BYEs (Switch to Raw)
+      </button>
+    </div>
+  </div>
+
+  <!-- TOP SUMMARY BANNER: 4-WAY PLAY-IN CUT LINE SCOREBOARD -->
+  <section class="max-w-[1600px] w-full mx-auto px-1.5 sm:px-5 pt-1.5 sm:pt-3">
+    <div class="fc-metal-card rounded p-1.5 sm:p-3">
+      <!-- Ultra-Compact 1-Row Mobile Cut Line Bar (< 640px) -->
+      <div class="sm:hidden flex items-center justify-between gap-1.5 px-1 py-0.5">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="px-1.5 py-0.5 rounded-xs bg-[#184711] text-[#86efac] border border-[#2e8522] text-[9px] font-black uppercase shrink-0">Top-2 Cut</span>
+          <span id="banner-cut-mob" class="text-sm font-black font-mono-num text-[#ffe600]">--</span>
+          <span class="text-[10px] text-[#9ca3af] font-mono-num truncate">(Slp: <span id="banner-slp-cut-mob">--</span>)</span>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button onclick="toggleMobileInsightDrawer()" id="mobile-insight-toggle-btn" class="text-[10px] font-extrabold text-[#4ee468]">
+            Bubble Note ▾
+          </button>
+          <button onclick="switchTab('odds')" class="text-[10px] text-[#ffe600] font-bold underline">Odds →</button>
+        </div>
+      </div>
+
+      <!-- Desktop / Tablet Full Cut Line Banner -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-2 sm:gap-3 items-center">
+        <div class="hidden sm:grid lg:col-span-5 grid-cols-2 gap-2 lg:border-r border-[#3a3f47] lg:pr-3">
+          <div class="fc-inset-box rounded px-3 py-2 border-l-4 !border-l-[#e8c500]">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[11px] font-extrabold uppercase tracking-wider text-[#e8c500] truncate">Top-2 Play-In Cut Line</span>
+              <span class="text-[10px] px-1 rounded bg-[#184711] text-[#86efac] border border-[#2e8522] font-bold shrink-0">10K MC</span>
+            </div>
+            <div class="flex items-baseline gap-1.5 mt-0.5 flex-wrap">
+              <span id="banner-cut-imp" class="text-2xl sm:text-3xl font-black font-mono-num text-white">--</span>
+              <span id="banner-cut-delta" class="text-[11px] font-bold font-mono-num px-1 rounded bg-[#e8c500]/20 text-[#ffe600]">--</span>
+            </div>
+            <p id="banner-cut-ci" class="text-[11px] text-[#9ca3af] mt-0.5 font-mono-num truncate">80% CI: -- to --</p>
+          </div>
+
+          <div class="fc-inset-box rounded px-3 py-2">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-[#9ca3af] truncate">2nd / 3rd Projected Avg</span>
+              <span class="text-[10px] px-1 rounded bg-[#25282e] text-[#cbd5e1] shrink-0">Slp Cut</span>
+            </div>
+            <div class="flex items-baseline gap-2 mt-0.5">
+              <span id="banner-cut-slp" class="text-2xl sm:text-3xl font-bold font-mono-num text-[#cbd5e1]">--</span>
+            </div>
+            <p id="banner-second-third" class="text-[11px] text-[#9ae6b4] mt-0.5 font-mono-num truncate">Sim #2: -- • Sim #3: --</p>
+          </div>
+        </div>
+
+        <!-- Middle: Live Bubble Battle Commentary (#2 vs #3) -->
+        <div id="banner-insight-col" class="hidden lg:block lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[#3a3f47] pb-2 lg:pb-0 lg:pr-3 pt-1.5 lg:pt-0">
+          <div class="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-[#4ee468] mb-1">
+            <span>🏆 Week 14 Play-In Pulse (Top 2 of 4 Advance)</span>
+          </div>
+          <p id="banner-insight-text" class="text-xs text-[#d1d5db] leading-relaxed">
+            Running 10,000 correlated simulations across Joe, Chris, Tim, and Garrett...
+          </p>
+        </div>
+
+        <!-- Right: Top 3 Most Likely Advancing Pairs -->
+        <div id="banner-pairs-col" class="hidden lg:block lg:col-span-3 pt-1 lg:pt-0">
+          <div class="flex items-center justify-between text-[11px] text-[#9ca3af] mb-1">
+            <span class="font-extrabold uppercase text-white">Top Advancing Pairs</span>
+            <button onclick="switchTab('odds')" class="text-[#ffe600] hover:underline font-bold">All 6 Pairs →</button>
+          </div>
+          <div id="banner-top-pairs" class="space-y-1"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAIN CONTENT AREA -->
+  <main class="max-w-[1600px] w-full mx-auto px-1.5 sm:px-5 py-2 sm:py-3 flex-1">
+
+    <!-- TAB 1: LIVE 4-WAY RACE & ROSTER BOARD -->
+    <div id="tab-content-race" class="space-y-2.5 sm:space-y-4">
+
+      <!-- SECTION A: 4-WAY PLAY-IN LIVE LEADERBOARD (Ranks #1-#4 with Top-2 Cut Line!) -->
+      <div class="fc-turf-panel rounded p-2 sm:p-3.5 shadow-xl">
+        <div class="flex flex-wrap items-center justify-between gap-1.5 mb-2 pb-1.5 border-b border-[#2e6e23]">
+          <div class="flex items-center gap-2">
+            <h2 class="text-xs sm:text-base font-extrabold uppercase tracking-wider text-white">
+              4-Way Play-In Standings
+            </h2>
+            <span class="px-1.5 py-0.5 rounded-xs bg-[#0c2608] text-[#ffe600] border border-[#e8c500]/50 text-[10px] sm:text-xs font-mono-num font-bold">
+              Top 2 Advance
+            </span>
+          </div>
+          <div class="text-[10px] sm:text-xs text-[#bbf7d0] font-semibold">
+            Tap any manager to inspect their lineup ↓
+          </div>
+        </div>
+
+        <!-- 4 Manager Cards with Gold Cut Line between #2 and #3 -->
+        <div id="playin-standings-board" class="space-y-1.5 sm:space-y-2">
+          <div class="p-6 text-center text-[#bbf7d0] text-sm font-bold">Loading 4-Way Play-In Standings...</div>
+        </div>
+      </div>
+
+      <!-- SECTION B: LIVE 4-WAY LINEUP BOARD (Mobile Compare-2 / Single / All-4 + Desktop 4-Column Grid) -->
+      <div id="lineup-board-card" class="fc-turf-panel rounded overflow-hidden shadow-xl">
+        <!-- Board Control Header -->
+        <div class="bg-black/45 border-b border-[#2e6e23] px-2 sm:px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+            <span class="text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-white">Live Lineups:</span>
+            <div class="inline-flex rounded overflow-hidden border border-[#3a424d]">
+              <button onclick="setLineupViewMode('compare2')" id="view-btn-compare2" class="px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-extrabold bg-[#198c32] text-white">
+                Compare 2
+              </button>
+              <button onclick="setLineupViewMode('single')" id="view-btn-single" class="px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-bold bg-[#1e2126] text-[#cbd5e1] border-l border-[#3a424d]">
+                1 Team
+              </button>
+              <button onclick="setLineupViewMode('all4')" id="view-btn-all4" class="px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-bold bg-[#1e2126] text-[#cbd5e1] border-l border-[#3a424d]">
+                All 4
+              </button>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 text-[10px] sm:text-xs">
+            <button onclick="toggleBenchView()" id="bench-toggle-btn" class="text-[#ffe600] hover:underline font-extrabold">
+              Show Bench ▼
+            </button>
+            <button onclick="resetWhatIfSwaps()" id="whatif-reset-btn" class="hidden px-1.5 py-0.5 rounded bg-[#d91b1b]/80 text-white font-bold text-[10px]">
+              ↺ Reset What-If
+            </button>
+          </div>
+        </div>
+
+        <!-- Contextual Sub-Picker Bar (Compare-2 pair selectors or Single-Team manager tabs) -->
+        <div id="lineup-subpicker-bar" class="bg-[#0e1114]/90 border-b border-[#263c22] px-2 sm:px-3.5 py-1.5"></div>
+
+        <!-- Rendered Roster Content -->
+        <div id="lineup-board-content" class="p-1 sm:p-3">
+          <div class="p-6 text-center text-[#bbf7d0] text-sm font-bold">Loading Play-In Lineups...</div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- TAB 2: ODDS, ADVANCING PAIRS & MONTE CARLO DISTRIBUTION -->
+    <div id="tab-content-odds" class="hidden space-y-3 sm:space-y-4">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4">
+        <!-- Left 7 cols: All 6 Advancing Pairs + Exact Finish Position Table -->
+        <div class="lg:col-span-7 space-y-3 sm:space-y-4">
+          <div class="fc-turf-panel rounded p-2.5 sm:p-4 shadow-xl">
+            <div class="flex items-center justify-between mb-2.5 pb-1.5 border-b border-[#2e6e23]">
+              <div>
+                <h2 class="text-xs sm:text-base font-extrabold uppercase tracking-wider text-white">All 6 Advancing Pair Probabilities</h2>
+                <p class="text-[11px] text-[#bbf7d0]">Exact probability of which two managers clinch the final 2 playoff spots (10,000 correlated trials)</p>
+              </div>
+              <span class="px-2 py-0.5 rounded bg-[#0c2608] text-[#ffe600] border border-[#e8c500]/50 text-[10px] font-mono-num font-bold shrink-0">Σ = 100%</span>
+            </div>
+            <div id="advancing-pairs-list" class="space-y-2"></div>
+          </div>
+
+          <div class="fc-turf-panel rounded p-2.5 sm:p-4 shadow-xl">
+            <h2 class="text-xs sm:text-base font-extrabold uppercase tracking-wider text-white mb-2 pb-1.5 border-b border-[#2e6e23]">
+              Exact Finish Position Odds (1st – 4th)
+            </h2>
+            <div class="overflow-x-auto bg-[#111417]/95 border border-[#3a3f47] rounded">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr class="fc-metal-card text-[10px] sm:text-[11px] text-[#cbd5e1] uppercase font-extrabold">
+                    <th class="py-2 px-2">Manager</th>
+                    <th class="py-2 px-1.5 text-right text-[#4ee468]">Adv %</th>
+                    <th class="py-2 px-1.5 text-right">1st</th>
+                    <th class="py-2 px-1.5 text-right">2nd</th>
+                    <th class="py-2 px-1.5 text-right text-[#9ca3af]">3rd</th>
+                    <th class="py-2 px-1.5 text-right text-rose-300">4th</th>
+                    <th class="py-2 px-2 text-right text-[#ffe600]">Target</th>
+                  </tr>
+                </thead>
+                <tbody id="finish-matrix-tbody" class="divide-y divide-[#25292e] font-mono-num"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="fc-turf-panel rounded p-2.5 sm:p-4 shadow-xl">
+            <h2 class="text-xs sm:text-base font-extrabold uppercase tracking-wider text-white mb-1 pb-1.5 border-b border-[#2e6e23]">
+              Head-to-Head Pairwise Matrix — P(Row Beats Column)
+            </h2>
+            <div class="overflow-x-auto bg-[#111417]/95 border border-[#3a3f47] rounded mt-2">
+              <table class="w-full text-center border-collapse text-xs font-mono-num">
+                <thead id="h2h-matrix-thead"></thead>
+                <tbody id="h2h-matrix-tbody" class="divide-y divide-[#25292e]"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right 5 cols: Top-2 Cut Line Distribution Histogram & Model Diagnostics -->
+        <div class="lg:col-span-5 space-y-3 sm:space-y-4">
+          <div class="fc-metal-card rounded p-3 sm:p-4 shadow-xl">
+            <h3 class="text-xs sm:text-sm font-extrabold text-[#ffe600] uppercase tracking-wider mb-1">
+              Simulated Top-2 Cut Line Distribution
+            </h3>
+            <p class="text-xs text-[#9ca3af] mb-3">
+              Probability density of the 2nd/3rd cutoff score across 10,000 correlated NFL game simulations.
+            </p>
+            <div id="cutline-histogram-chart" class="h-52 flex items-end gap-1 pt-6 pb-2 px-2 fc-inset-box rounded"></div>
+            <div class="flex justify-between text-xs font-mono-num text-[#9ca3af] mt-2">
+              <span id="hist-min-label">--</span>
+              <span class="text-[#4ee468] font-bold">Expected Cut: <span id="hist-mean-label">--</span></span>
+              <span id="hist-max-label">--</span>
+            </div>
+
+            <div class="mt-3 pt-3 border-t border-[#363b42] space-y-1.5 text-xs">
+              <div class="flex justify-between">
+                <span class="text-[#4ee468] font-bold">True Expected Top-2 Cut Line:</span>
+                <span id="diag-imp-cut" class="font-mono-num font-extrabold text-[#4ee468]">--</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-[#9ca3af]">Expected 2nd Place (Last In):</span>
+                <span id="diag-second-avg" class="font-mono-num font-bold text-white">--</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-[#9ca3af]">Expected 3rd Place (First Out):</span>
+                <span id="diag-third-avg" class="font-mono-num font-bold text-slate-300">--</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-[#9ca3af]">Sleeper Static Cut (#2/#3 Avg):</span>
+                <span id="diag-slp-cut" class="font-mono-num font-bold text-slate-300">--</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-[#9ca3af]">80% Cut Line Range (p10 – p90):</span>
+                <span id="diag-cut-ci80" class="font-mono-num text-slate-300">--</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="fc-metal-card rounded p-3.5 sm:p-4 shadow-xl space-y-2">
+            <h3 class="text-xs font-extrabold text-[#ffe600] uppercase tracking-wider">
+              How Correlated 4-Way Play-In Odds Work
+            </h3>
+            <p class="text-xs text-[#d1d5db] leading-relaxed">
+              Unlike static point totals, this engine simulates <strong>10,000 correlated NFL slates</strong> across all 56 starters on Joe, Chris, Tim, and Garrett's rosters simultaneously.
+            </p>
+            <p class="text-xs text-[#d1d5db] leading-relaxed">
+              Shared NFL games (e.g., teammate QB–WR stacks and opposing players in the same shootout) move together via Block-Cholesky correlation matrices, while remaining variance scales dynamically with <code class="text-[#4ee468]">√t_eff</code>, live game script, and Red Zone possession.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: NFL GAMES ROOTING GUIDE -->
+    <div id="tab-content-games" class="hidden space-y-3">
+      <div class="fc-turf-panel rounded p-2.5 sm:p-4 shadow-xl">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-[#2e6e23]">
+          <div>
+            <h2 class="text-xs sm:text-base font-extrabold uppercase tracking-wider text-white">
+              NFL Games Watch Box — Play-In Starters By Game
+            </h2>
+            <p class="text-[11px] text-[#bbf7d0] mt-0.5">
+              See exactly who has starters in every live &amp; upcoming NFL game so you know who to root for on RedZone.
+            </p>
+          </div>
+          <button onclick="toggleOnlyPlayInGames()" id="filter-games-btn" class="fc-black-pill px-2.5 py-1 rounded text-[11px] font-bold text-[#ffe600]">
+            Showing Play-In Games Only ✓
+          </button>
+        </div>
+        <div id="nfl-rooting-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5"></div>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- STICKY BOTTOM MOBILE NAVIGATION BAR (ESPN FANTASYCAST DARK METAL + KELLY GREEN) -->
+  <nav class="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#121417]/95 backdrop-blur border-t-2 border-[#24ab44] px-1.5 py-1 shadow-[0_-4px_14px_rgba(0,0,0,0.8)]">
+    <div class="grid grid-cols-3 gap-1">
+      <button onclick="switchTab('race')" id="mob-nav-race" class="flex flex-col items-center justify-center py-1 rounded text-[10px] font-extrabold text-[#4ee468] bg-[#184711]/70 border border-[#2e8522]">
+        <span class="text-sm leading-none">🏆</span>
+        <span class="mt-0.5">Live Race</span>
+      </button>
+      <button onclick="switchTab('odds')" id="mob-nav-odds" class="flex flex-col items-center justify-center py-1 rounded text-[10px] font-bold text-[#cbd5e1]">
+        <span class="text-sm leading-none">📊</span>
+        <span class="mt-0.5">Odds &amp; Pairs</span>
+      </button>
+      <button onclick="switchTab('games')" id="mob-nav-games" class="flex flex-col items-center justify-center py-1 rounded text-[10px] font-bold text-[#cbd5e1]">
+        <span class="text-sm leading-none">🏈</span>
+        <span class="mt-0.5">NFL Games</span>
+      </button>
+    </div>
+  </nav>
+
+  <script>
+    const urlParams = new URLSearchParams(window.location.search);
+    const activeLeagueId = urlParams.get('league') || window.SleeperTrackerEngine.DEFAULT_LEAGUE_ID;
+
+    // Official 2026 Week 14 4-Way Play-In Contenders (Top 2 of 4 Advance!)
+    const PLAYIN_MANAGERS = {
+      5:  { rosterId: 5,  firstName: 'Chris',   short: 'CHRIS',   color: '#f59e0b', bgPill: 'bg-amber-500/20 text-amber-300 border-amber-400/50',   dot: '#f59e0b' },
+      10: { rosterId: 10, firstName: 'Garrett', short: 'GARRETT', color: '#4ee468', bgPill: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50', dot: '#4ee468' },
+      4:  { rosterId: 4,  firstName: 'Tim',     short: 'TIM',     color: '#c084fc', bgPill: 'bg-purple-500/20 text-purple-300 border-purple-400/50', dot: '#c084fc' },
+      9:  { rosterId: 9,  firstName: 'Joe',     short: 'JOE',     color: '#38bdf8', bgPill: 'bg-sky-500/20 text-sky-300 border-sky-400/50',         dot: '#38bdf8' }
+    };
+    const PLAYIN_ROSTER_IDS = [10, 4, 9, 5]; // Garrett, Tim, Joe, Chris
+
+    let currentState = null;
+    let currentPlayInSim = null;
+    let selectedWeek = urlParams.get('week') ? Number(urlParams.get('week')) : 14;
+    let lastKnownNflWeek = null;
+    let previewAutoSubOverride = null; // null = auto (true if selectedWeek > currentNflWeek, false if live/past)
+    let showSleeperComparison = true;
+    let showBench = false;
+    let hasWhatIfEdits = false;
+    let onlyPlayInGames = true;
+    let mobileInsightOpen = false;
+    let countdownSec = 10;
+    let activeTab = urlParams.get('tab') || 'race';
+
+    // Lineup Board View State: Desktop defaults to 'all4', Mobile defaults to 'compare2' (#2 vs #3 Bubble!)
+    let lineupViewMode = window.innerWidth >= 1024 ? 'all4' : 'compare2';
+    let compareLeftId = null;  // defaults to live #2
+    let compareRightId = null; // defaults to live #3
+    let singleTeamId = null;   // defaults to live #1
+
+    let previousScores = {};
+
+    function mgr(rosterId) {
+      return PLAYIN_MANAGERS[Number(rosterId)] || {
+        rosterId,
+        firstName: `Team ${rosterId}`,
+        short: `T${rosterId}`,
+        color: '#94a3b8',
+        bgPill: 'bg-slate-600/20 text-slate-200 border-slate-500/40',
+        dot: '#94a3b8'
+      };
+    }
+
+    function formatSigned(val, decimals = 2) {
+      const n = Number(val);
+      if (Number.isNaN(n)) return '0.00';
+      return (n >= 0 ? '+' : '') + n.toFixed(decimals);
+    }
+
+    function formatPct(prob) {
+      const p = Number(prob) * 100;
+      if (p >= 99.5 && p < 100) return '99.9%';
+      if (p <= 0.5 && p > 0) return '0.1%';
+      return p.toFixed(1) + '%';
+    }
+
+    function switchTab(tabName) {
+      activeTab = tabName;
+      ['race', 'odds', 'games'].forEach((t) => {
+        const content = document.getElementById(`tab-content-${t}`);
+        const btn = document.getElementById(`tab-btn-${t}`);
+        const mobBtn = document.getElementById(`mob-nav-${t}`);
+        if (content && btn) {
+          if (t === tabName) {
+            content.classList.remove('hidden');
+            btn.className = 'fc-tab-active px-3 sm:px-4 py-1.5 rounded-t text-[11px] sm:text-xs font-extrabold uppercase tracking-wider flex items-center gap-1 shrink-0';
+          } else {
+            content.classList.add('hidden');
+            btn.className = 'fc-tab-inactive px-3 sm:px-4 py-1.5 rounded-t text-[11px] sm:text-xs font-extrabold uppercase tracking-wider flex items-center gap-1 shrink-0';
+          }
+        }
+        if (mobBtn) {
+          if (t === tabName) {
+            mobBtn.className = 'flex flex-col items-center justify-center py-1 rounded text-[10px] font-extrabold text-[#4ee468] bg-[#184711]/70 border border-[#2e8522]';
+          } else {
+            mobBtn.className = 'flex flex-col items-center justify-center py-1 rounded text-[10px] font-bold text-[#cbd5e1]';
+          }
+        }
+      });
+    }
+
+    function toggleMobileInsightDrawer() {
+      mobileInsightOpen = !mobileInsightOpen;
+      const insCol = document.getElementById('banner-insight-col');
+      const pairCol = document.getElementById('banner-pairs-col');
+      const btn = document.getElementById('mobile-insight-toggle-btn');
+      if (insCol && pairCol && btn) {
+        if (mobileInsightOpen) {
+          insCol.classList.remove('hidden');
+          pairCol.classList.remove('hidden');
+          btn.textContent = 'Bubble Note ▴';
+        } else {
+          insCol.classList.add('hidden');
+          pairCol.classList.add('hidden');
+          btn.textContent = 'Bubble Note ▾';
+        }
+      }
+    }
+
+    function toggleComparisonMode() {
+      showSleeperComparison = !showSleeperComparison;
+      document.getElementById('compare-state-label').textContent = showSleeperComparison ? 'ON' : 'OFF';
+      if (currentState && currentPlayInSim) renderAll(currentState, currentPlayInSim);
+    }
+
+    function toggleBenchView() {
+      showBench = !showBench;
+      const btn = document.getElementById('bench-toggle-btn');
+      if (btn) btn.textContent = showBench ? 'Hide Bench ▲' : 'Show Bench ▼';
+      if (currentState && currentPlayInSim) renderLineupBoard(currentState, currentPlayInSim);
+    }
+
+    function toggleOnlyPlayInGames() {
+      onlyPlayInGames = !onlyPlayInGames;
+      const btn = document.getElementById('filter-games-btn');
+      if (btn) {
+        btn.textContent = onlyPlayInGames ? 'Showing Play-In Games Only ✓' : 'Showing All NFL Games';
+      }
+      if (currentState && currentPlayInSim) renderGamesTab(currentState, currentPlayInSim);
+    }
+
+    function togglePreviewAutoSub() {
+      const currentEffective = getEffectiveAutoSub();
+      previewAutoSubOverride = !currentEffective;
+      hasWhatIfEdits = false;
+      fetchLiveState(true);
+    }
+
+    function getEffectiveAutoSub() {
+      if (previewAutoSubOverride !== null) return previewAutoSubOverride;
+      // Only auto-fill BYE/OUT placeholders automatically when previewing a FUTURE week before kickoff
+      if (lastKnownNflWeek !== null && selectedWeek > lastKnownNflWeek) return true;
+      return false;
+    }
+
+    function populateWeekDropdown(currentNflWeek, activeWeek) {
+      const sel = document.getElementById('week-select');
+      if (!sel) return;
+      const weeks = [];
+      for (let w = 1; w <= 17; w++) {
+        const tag = w === 14 ? '★' : (w === currentNflWeek ? '•' : '');
+        weeks.push(`<option value="${w}" class="bg-[#111316] text-white" ${w === activeWeek ? 'selected' : ''}>${w}${tag}</option>`);
+      }
+      sel.innerHTML = weeks.join('');
+    }
+
+    function onWeekChange() {
+      selectedWeek = Number(document.getElementById('week-select').value);
+      previewAutoSubOverride = null;
+      hasWhatIfEdits = false;
+      compareLeftId = null;
+      compareRightId = null;
+      fetchLiveState(true);
+    }
+
+    function setLineupViewMode(mode) {
+      lineupViewMode = mode;
+      updateLineupViewButtons();
+      if (currentState && currentPlayInSim) renderLineupBoard(currentState, currentPlayInSim);
+    }
+
+    function updateLineupViewButtons() {
+      ['compare2', 'single', 'all4'].forEach((m) => {
+        const btn = document.getElementById(`view-btn-${m}`);
+        if (!btn) return;
+        const borderCls = m !== 'compare2' ? 'border-l border-[#3a424d]' : '';
+        if (m === lineupViewMode) {
+          btn.className = `px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-extrabold bg-[#198c32] text-white ${borderCls}`;
+        } else {
+          btn.className = `px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-bold bg-[#1e2126] text-[#cbd5e1] hover:text-white ${borderCls}`;
+        }
+      });
+    }
+
+    function focusManagerLineup(rosterId) {
+      const rid = Number(rosterId);
+      if (lineupViewMode === 'single') {
+        singleTeamId = rid;
+      } else if (lineupViewMode === 'compare2') {
+        if (rid !== compareLeftId && rid !== compareRightId) {
+          // Put tapped manager on left, and their closest rival on right!
+          compareLeftId = rid;
+          if (currentPlayInSim) {
+            const lb = currentPlayInSim.leaderboard;
+            const idx = lb.findIndex((t) => t.rosterId === rid);
+            const rival = lb[idx === 0 ? 1 : (idx === lb.length - 1 ? lb.length - 2 : (idx === 1 ? 2 : 1))];
+            if (rival && rival.rosterId !== rid) compareRightId = rival.rosterId;
+          }
+        }
+      } else {
+        // On mobile if user is in all4 and taps a manager card, switch to single for easy reading; on desktop just scroll
+        if (window.innerWidth < 1024) {
+          lineupViewMode = 'single';
+          singleTeamId = rid;
+          updateLineupViewButtons();
+        }
+      }
+      if (currentState && currentPlayInSim) renderLineupBoard(currentState, currentPlayInSim);
+      const board = document.getElementById('lineup-board-card');
+      if (board) board.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function selectComparePair(leftId, rightId) {
+      compareLeftId = Number(leftId);
+      compareRightId = Number(rightId);
+      if (compareLeftId === compareRightId && currentPlayInSim) {
+        const other = currentPlayInSim.leaderboard.find((t) => t.rosterId !== compareLeftId);
+        if (other) compareRightId = other.rosterId;
+      }
+      if (currentState && currentPlayInSim) renderLineupBoard(currentState, currentPlayInSim);
+    }
+
+    function selectSingleTeam(rosterId) {
+      singleTeamId = Number(rosterId);
+      if (currentState && currentPlayInSim) renderLineupBoard(currentState, currentPlayInSim);
+    }
+
+    function performWhatIfSwap(rosterId, benchPlayerId, starterIdx) {
+      if (!currentState || !currentState.rostersData) return;
+      const r = currentState.rostersData.find((x) => x.rosterId === Number(rosterId));
+      if (!r) return;
+      const bIdx = r.bench.findIndex((p) => p.playerId === String(benchPlayerId));
+      if (bIdx < 0 || !r.starters[starterIdx]) return;
+
+      const oldStarter = { ...r.starters[starterIdx] };
+      const newStarter = { ...r.bench[bIdx] };
+      const targetSlot = oldStarter.slot;
+
+      const isLockedFn = window.SleeperTrackerEngine.isPlayerLocked || ((p) => p && (p.gameStatus === 'in_game' || p.gameStatus === 'complete'));
+      if (isLockedFn(oldStarter) || isLockedFn(newStarter)) {
+        alert('Players whose games have already started or finished are locked and cannot be subbed.');
+        return;
+      }
+      if (!window.SleeperTrackerEngine.isEligibleForSlot(newStarter, targetSlot)) {
+        alert(`${newStarter.fullName} (${newStarter.position}) is not eligible for the ${targetSlot} slot.`);
+        return;
+      }
+
+      newStarter.slot = targetSlot;
+      newStarter.autoSubFor = `What-If for ${oldStarter.shortName}`;
+      oldStarter.slot = 'BN';
+      oldStarter.autoSubFor = null;
+
+      r.starters[starterIdx] = newStarter;
+      r.bench[bIdx] = oldStarter;
+
+      hasWhatIfEdits = true;
+      currentState = window.SleeperTrackerEngine.recomputeLeagueFromRosters(currentState, currentState.rostersData);
+      currentPlayInSim = window.SleeperTrackerEngine.runPlayInSimulation(currentState.rostersData, PLAYIN_ROSTER_IDS, 2, 10000);
+      renderAll(currentState, currentPlayInSim);
+    }
+
+    function resetWhatIfSwaps() {
+      hasWhatIfEdits = false;
+      fetchLiveState(true);
+    }
+
+    // =========================================================================
+    // RENDERERS
+    // =========================================================================
+    function renderNflTicker(nflGames, sim) {
+      const container = document.getElementById('nfl-ticker');
+      if (!container) return;
+      if (!nflGames || !nflGames.length) {
+        container.innerHTML = '<span class="text-xs text-slate-500">No NFL games found for this week</span>';
+        return;
+      }
+
+      // Build quick map of play-in starter counts per NFL team
+      const starterCountByNflTeam = new Map();
+      for (const t of (sim?.leaderboard || [])) {
+        for (const p of (t.starters || [])) {
+          if (!p || !p.team || p.team === 'FA') continue;
+          starterCountByNflTeam.set(p.team, (starterCountByNflTeam.get(p.team) || 0) + 1);
+        }
+      }
+
+      const order = { in_game: 0, pre_game: 1, complete: 2 };
+      const sorted = [...nflGames].sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3));
+
+      container.innerHTML = sorted.map((g) => {
+        const isLive = g.status === 'in_game';
+        const isPre = g.status === 'pre_game';
+        const piCnt = (starterCountByNflTeam.get(g.awayTeam) || 0) + (starterCountByNflTeam.get(g.homeTeam) || 0);
+        let statusBadge = isLive
+          ? `<span class="text-[11px] font-bold text-[#4ee468] flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-[#4ee468] live-dot"></span>Q${g.quarter} ${g.clock}</span>`
+          : (isPre ? `<span class="text-[11px] text-[#cbd5e1] font-semibold">${g.clock}</span>` : `<span class="text-[11px] text-[#9ca3af] font-bold">FINAL</span>`);
+        const rzBadge = g.redZone ? `<span class="px-1 text-[10px] font-black rounded bg-[#d91b1b] text-white">RZ</span>` : '';
+        const piPill = piCnt > 0 ? `<span class="px-1 rounded bg-[#184711] text-[#ffe600] text-[9.5px] font-extrabold">${piCnt}P</span>` : '';
+
+        return `
+          <div class="px-2 py-1 rounded-sm fc-metal-card flex items-center gap-2 text-xs shrink-0 ${isLive ? 'border-l-2 !border-l-[#4ee468]' : ''} ${piCnt === 0 ? 'opacity-55' : ''}">
+            <div class="flex items-center gap-1 font-mono-num">
+              <span class="${g.possession === g.awayTeam ? 'text-[#ffe600] font-extrabold' : 'text-white font-bold'}">${g.awayTeam}</span>
+              ${!isPre ? `<span class="font-extrabold text-[#ffe600]">${g.awayScore}</span>` : ''}
+              <span class="text-[#7f8790]">@</span>
+              <span class="${g.possession === g.homeTeam ? 'text-[#ffe600] font-extrabold' : 'text-white font-bold'}">${g.homeTeam}</span>
+              ${!isPre ? `<span class="font-extrabold text-[#ffe600]">${g.homeScore}</span>` : ''}
+            </div>
+            <div class="border-l border-[#3a3f47] pl-1.5 flex items-center gap-1">
+              ${statusBadge}
+              ${rzBadge}
+              ${piPill}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderTopCutBanner(data, sim) {
+      const cut = sim.cutLine;
+      const lb = sim.leaderboard;
+
+      const setText = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+      setText('banner-cut-imp', cut.expectedCutImproved.toFixed(2));
+      setText('banner-cut-slp', cut.staticCutSleeper.toFixed(2));
+      setText('banner-cut-mob', cut.expectedCutImproved.toFixed(2));
+      setText('banner-slp-cut-mob', cut.staticCutSleeper.toFixed(1));
+      setText('banner-cut-ci', `80% Cut Range: ${cut.p10.toFixed(1)} – ${cut.p90.toFixed(1)} pts`);
+      setText('banner-second-third', `Sim #2 (In): ${cut.expectedSecondPlace.toFixed(1)} • Sim #3 (Out): ${cut.expectedThirdPlace.toFixed(1)}`);
+
+      const deltaEl = document.getElementById('banner-cut-delta');
+      if (deltaEl) {
+        deltaEl.textContent = `${formatSigned(cut.diffVsSleeper)} vs Slp`;
+      }
+
+      const t1 = lb[0], t2 = lb[1], t3 = lb[2], t4 = lb[3];
+      if (t2 && t3) {
+        const m2 = mgr(t2.rosterId);
+        const m3 = mgr(t3.rosterId);
+        const gap = Math.abs(t2.improvedTotalProj - t3.improvedTotalProj);
+        const insEl = document.getElementById('banner-insight-text');
+        if (insEl) {
+          if (sim.allTeamsDone) {
+            insEl.innerHTML = `
+              <strong class="text-[#4ee468]">FINAL:</strong> <strong>${mgr(t1.rosterId).firstName}</strong> (${t1.currentPts.toFixed(2)}) and
+              <strong>${m2.firstName}</strong> (${t2.currentPts.toFixed(2)}) claim the final 2 playoff spots!
+              ${m3.firstName} (${t3.currentPts.toFixed(2)}) finishes ${(t2.currentPts - t3.currentPts).toFixed(2)} pts shy of the cut line.
+            `;
+          } else {
+            insEl.innerHTML = `
+              <strong>#2 ${m2.firstName}</strong> (<span class="font-mono-num text-white font-bold">${t2.improvedTotalProj.toFixed(1)}</span>,
+              <span class="text-[#4ee468] font-bold font-mono-num">${formatPct(t2.advanceProb)}</span>) holds a
+              <strong class="text-[#ffe600] font-mono-num">${gap.toFixed(2)} pt</strong> projected cushion over
+              <strong>#3 ${m3.firstName}</strong> (<span class="font-mono-num text-white font-bold">${t3.improvedTotalProj.toFixed(1)}</span>,
+              <span class="font-mono-num font-bold">${formatPct(t3.advanceProb)}</span>).
+              Expected score needed to advance: <strong class="text-[#ffe600] font-mono-num">~${cut.expectedCutImproved.toFixed(1)} pts</strong>.
+            `;
+          }
+        }
+      }
+
+      const topPairsEl = document.getElementById('banner-top-pairs');
+      if (topPairsEl) {
+        topPairsEl.innerHTML = sim.advancingPairs.slice(0, 3).map((pair, idx) => {
+          const mA = mgr(pair.rosterIds[0]);
+          const mB = mgr(pair.rosterIds[1]);
+          return `
+            <div class="flex items-center justify-between text-xs px-2 py-1 rounded-sm fc-inset-box ${idx === 0 ? 'border-l-2 !border-l-[#4ee468]' : 'border-l-2 !border-l-[#737b84]'}">
+              <div class="flex items-center gap-1.5 font-bold text-white truncate">
+                <span class="w-2 h-2 rounded-full shrink-0" style="background:${mA.dot}"></span>
+                <span>${mA.firstName}</span>
+                <span class="text-[#9ca3af]">+</span>
+                <span class="w-2 h-2 rounded-full shrink-0" style="background:${mB.dot}"></span>
+                <span>${mB.firstName}</span>
+              </div>
+              <span class="font-mono-num font-extrabold text-[11px] px-1.5 rounded ${idx === 0 ? 'bg-[#184711] text-[#86efac]' : 'bg-[#25282e] text-[#cbd5e1]'}">${formatPct(pair.prob)}</span>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    function renderStandingsBoard(data, sim) {
+      const container = document.getElementById('playin-standings-board');
+      if (!container) return;
+
+      const lb = sim.leaderboard;
+      const cutVal = sim.cutLine.expectedCutImproved;
+      const minScore = Math.min(...lb.map((t) => t.p10), cutVal - 30, 80);
+      const maxScore = Math.max(...lb.map((t) => t.p90), cutVal + 30, 195);
+      const span = Math.max(15, maxScore - minScore);
+      const cutLinePct = Math.min(96, Math.max(4, ((cutVal - minScore) / span) * 100));
+
+      container.innerHTML = lb.map((t) => {
+        const m = mgr(t.rosterId);
+        const isIn = t.rank <= 2;
+        const leftPct = Math.max(0, ((t.p10 - minScore) / span) * 100);
+        const widthPct = Math.max(2, ((t.p90 - t.p10) / span) * 100);
+        const meanPct = Math.min(99, Math.max(1, ((t.improvedTotalProj - minScore) / span) * 100));
+        const scoreChanged = previousScores[t.rosterId] !== undefined && previousScores[t.rosterId] !== t.currentPts;
+        const hasRedZone = (t.starters || []).some((p) => p && p.inRedZone);
+        const hasPoss = (t.starters || []).some((p) => p && p.hasPossession);
+
+        const vsCut = t.improvedTotalProj - cutVal;
+        const statusStr = t.playersInProgress > 0
+          ? `<span class="text-[#4ee468] font-bold">● ${t.playersInProgress} Live</span> • ${t.playersYetToPlay} Left`
+          : (t.playersYetToPlay > 0 ? `${t.playersYetToPlay} To Play` : `<span class="text-[#9ca3af] font-bold">FINAL</span>`);
+
+        const cardHtml = `
+          <div onclick="focusManagerLineup(${t.rosterId})"
+               class="cursor-pointer rounded-sm p-2 sm:p-3 transition-all hover:brightness-110 ${isIn ? 'fc-metal-card-in' : 'fc-metal-card-out'} ${scoreChanged ? 'score-updated' : ''}">
+            <!-- Top Row: Rank + Avatar + Manager Name + Live/Proj + Advance % -->
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-xs flex flex-col items-center justify-center shrink-0 font-mono-num ${
+                  isIn ? 'bg-[#184711] border border-[#4ee468] text-[#4ee468]' : 'bg-[#1a1d22] border border-[#4b5563] text-[#9ca3af]'
+                }">
+                  <span class="text-xs sm:text-sm font-black leading-none">#${t.rank}</span>
+                  <span class="text-[8px] font-black uppercase leading-none mt-0.5">${isIn ? 'IN' : 'OUT'}</span>
+                </div>
+
+                <img src="${t.avatarUrl || 'https://sleepercdn.com/images/v2/icons/player_default.webp'}"
+                     onerror="this.src='https://sleepercdn.com/images/v2/icons/player_default.webp'"
+                     class="w-8 h-8 sm:w-10 sm:h-10 rounded-full object-cover border-2 shrink-0"
+                     style="border-color:${m.color}" />
+
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-sm sm:text-lg font-black text-white leading-tight">${m.firstName}</span>
+                    <span class="text-[10.5px] sm:text-xs font-semibold text-[#cbd5e1] truncate max-w-[130px] sm:max-w-none">${t.teamName}</span>
+                    ${hasRedZone ? '<span class="px-1 py-0.2 rounded bg-[#d91b1b] text-white text-[9px] font-black live-dot">RZ</span>' : (hasPoss ? '<span class="text-[10px]">🏈</span>' : '')}
+                    ${t.playersOnByeOrOut > 0 ? `<span class="px-1 rounded bg-[#d91b1b]/35 text-rose-300 text-[9.5px] font-bold">⚠️${t.playersOnByeOrOut} BYE/OUT</span>` : ''}
+                  </div>
+                  <div class="text-[10px] sm:text-xs text-[#cbd5e1] mt-0.5 flex items-center gap-1.5 flex-wrap">
+                    <span>${statusStr}</span>
+                    <span class="opacity-45">•</span>
+                    <span class="font-mono-num ${vsCut >= 0 ? 'text-[#86efac]' : 'text-rose-300'} font-bold">${formatSigned(vsCut, 1)} vs Cut</span>
+                    ${showSleeperComparison ? `<span class="opacity-45">•</span><span class="font-mono-num text-[#9ca3af]">Slp ${t.sleeperTotalProj.toFixed(1)}</span>` : ''}
+                  </div>
+                </div>
+              </div>
+
+              <!-- Right Side: Live Score + Projection + Advance Odds Pill -->
+              <div class="flex items-center gap-2 sm:gap-4 shrink-0 font-mono-num">
+                <div class="text-right">
+                  <div class="text-base sm:text-2xl font-black text-white leading-none">
+                    ${t.currentPts === 0 && t.playersYetToPlay === (t.starters?.length || 14) ? '0.00' : t.currentPts.toFixed(2)}
+                  </div>
+                  <div class="text-[10.5px] sm:text-xs font-extrabold text-[#ffe600] mt-0.5">
+                    Proj ${t.improvedTotalProj.toFixed(1)}
+                  </div>
+                </div>
+
+                <div class="w-[62px] sm:w-[82px] py-1 sm:py-1.5 px-1 rounded text-center border ${
+                  t.advanceProb >= 0.55
+                    ? 'bg-[#134e1c] border-[#4ee468] text-[#86efac]'
+                    : (t.advanceProb >= 0.40 ? 'bg-[#3b300a] border-[#e8c500] text-[#ffe600]' : 'bg-[#2a171c] border-rose-500/60 text-rose-300')
+                }">
+                  <div class="text-xs sm:text-base font-black leading-none">${formatPct(t.advanceProb)}</div>
+                  <div class="text-[8.5px] sm:text-[9.5px] font-bold uppercase opacity-90 mt-0.5">Advance</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Visual p10-p90 Score Range Bar vs. Yellow Top-2 Cut Line -->
+            <div class="mt-2 grid grid-cols-12 gap-2 items-center">
+              <div class="col-span-12 sm:col-span-8">
+                <div class="relative h-3.5 sm:h-4 fc-inset-box rounded-xs overflow-hidden">
+                  <div style="left:${cutLinePct.toFixed(1)}%" class="absolute top-0 bottom-0 w-0.5 bg-[#ffe600] z-10 shadow-[0_0_6px_#ffe600]" title="Expected Top-2 Cut Line (${cutVal.toFixed(1)})"></div>
+                  <div style="left:${leftPct.toFixed(1)}%; width:${widthPct.toFixed(1)}%; background:${m.color}40; border-color:${m.color}"
+                       class="absolute top-0.5 bottom-0.5 rounded-xs border"></div>
+                  <div style="left:${meanPct.toFixed(1)}%" class="absolute top-0 bottom-0 w-1.5 -ml-0.5 rounded-full bg-white shadow"></div>
+                </div>
+                <div class="flex justify-between text-[9.5px] sm:text-[10px] font-mono-num text-[#9ca3af] mt-0.5">
+                  <span>Floor p10: <b class="text-slate-300">${t.p10.toFixed(1)}</b></span>
+                  <span class="text-[#ffe600]">Cut: ${cutVal.toFixed(1)}</span>
+                  <span>Ceiling p90: <b class="text-slate-300">${t.p90.toFixed(1)}</b></span>
+                </div>
+              </div>
+
+              <!-- 1st / 2nd / 3rd / 4th Finish Breakdown Strip -->
+              <div class="col-span-12 sm:col-span-4 flex items-center justify-between sm:justify-end gap-1.5 text-[9.5px] sm:text-[10.5px] font-mono-num">
+                <span class="px-1.5 py-0.5 rounded-xs bg-black/35 text-[#4ee468]">1st: <b>${Math.round(t.finishProbs[0] * 100)}%</b></span>
+                <span class="px-1.5 py-0.5 rounded-xs bg-black/35 text-[#86efac]">2nd: <b>${Math.round(t.finishProbs[1] * 100)}%</b></span>
+                <span class="px-1.5 py-0.5 rounded-xs bg-black/35 text-[#cbd5e1]">3rd: <b>${Math.round(t.finishProbs[2] * 100)}%</b></span>
+                <span class="px-1.5 py-0.5 rounded-xs bg-black/35 text-rose-300">4th: <b>${Math.round(t.finishProbs[3] * 100)}%</b></span>
+              </div>
+            </div>
+          </div>
+        `;
+
+        if (t.rank === 2) {
+          return cardHtml + `
+            <div class="py-1.5 px-2 bg-[#184711] border-y-2 border-[#e8c500] text-center text-[10px] sm:text-xs font-black uppercase tracking-wider text-[#ffe600] font-mono-num rounded-xs shadow">
+              ▲ TOP 2 ADVANCE TO PLAYOFFS • PLAY-IN CUT LINE: ${cutVal.toFixed(2)} PTS ▼
+            </div>
+          `;
+        }
+        return cardHtml;
+      }).join('');
+    }
+
+    function renderPlayerCellCompact(p, rosterObj, isBench = false, showDesktopMugshot = false) {
+      if (!p) {
+        return `<div class="fc-player-row min-h-[42px] flex items-center justify-center text-[10px] text-[#64748b]">—</div>`;
+      }
+      const isLive = p.gameStatus === 'in_game';
+      const isPre = p.gameStatus === 'pre_game';
+      const isBye = p.gameStatus === 'bye';
+      const isComplete = p.gameStatus === 'complete';
+      const isLocked = isLive || isComplete;
+      const projDiff = p.improvedProj - p.sleeperProj;
+      const m = mgr(rosterObj.rosterId);
+
+      let subTag = '';
+      if (isBye) {
+        subTag = `<span class="text-[10px] font-bold text-rose-400">${p.team} • BYE</span>`;
+      } else if (isLive) {
+        subTag = `<span class="text-[10px] font-bold text-[#4ee468] truncate">🟢 Q${p.quarter} ${p.clock} • ${p.gameScore}</span>`;
+      } else if (isPre) {
+        const shortClock = (p.clock || 'Sun 1:00').replace(' ET', '');
+        subTag = `<span class="text-[10px] text-[#9ca3af] truncate">${p.team} ${p.opponent ? `${p.opponent} ` : ''}${shortClock}</span>`;
+      } else {
+        subTag = `<span class="text-[10px] text-[#9ca3af] truncate">${p.team} ${p.opponent ? `${p.opponent} ` : ''}• FINAL</span>`;
+      }
+
+      const badges = [];
+      if (p.autoSubFor) badges.push(`<span class="px-1 rounded text-[8.5px] font-bold bg-[#e8c500]/20 text-[#ffe600]" title="${p.autoSubFor}">⚡</span>`);
+      if (p.inRedZone) badges.push(`<span class="px-1 rounded text-[8.5px] font-black bg-[#d91b1b] text-white">RZ</span>`);
+      else if (p.hasPossession) badges.push(`<span class="text-[9px]">🏈</span>`);
+
+      let swapControl = '';
+      if (isBench && rosterObj && !isLocked && isPre) {
+        const eligibleSlots = [];
+        (rosterObj.starters || []).forEach((st, sIdx) => {
+          const stLocked = st.gameStatus === 'in_game' || st.gameStatus === 'complete';
+          if (!stLocked && window.SleeperTrackerEngine.isEligibleForSlot(p, st.slot)) {
+            eligibleSlots.push(`<option value="${sIdx}">Swap ${st.slot}: ${st.shortName} (${st.improvedProj.toFixed(1)})</option>`);
+          }
+        });
+        if (eligibleSlots.length) {
+          swapControl = `
+            <select onchange="if(this.value !== '') { performWhatIfSwap(${rosterObj.rosterId}, '${p.playerId}', Number(this.value)); this.value=''; }"
+                    class="mt-0.5 w-full bg-[#0e1013] border border-[#3a3f47] text-[9.5px] text-[#cbd5e1] rounded-xs px-1 py-0.2 focus:outline-none hover:border-[#ffe600]">
+              <option value="">⇄ What-If Swap...</option>
+              ${eligibleSlots.join('')}
+            </select>
+          `;
+        }
+      }
+
+      const liveScoreStr = p.currentPts === 0 && isPre ? '0.0' : p.currentPts.toFixed(1);
+
+      return `
+        <div class="fc-player-row min-h-[42px] flex items-stretch" style="border-left: 2.5px solid ${isLive ? '#4ee468' : m.color}99;">
+          ${showDesktopMugshot ? `
+            <div class="hidden sm:flex w-10 bg-[#111315] border-r border-[#2d3137] shrink-0 items-end justify-center overflow-hidden relative">
+              <img src="https://sleepercdn.com/content/nfl/players/thumb/${p.playerId}.jpg"
+                   onerror="this.src='https://sleepercdn.com/images/v2/icons/player_default.webp'"
+                   class="w-9 h-9 object-cover ${isBye ? 'opacity-50 grayscale' : ''}" />
+              ${isLive ? `<span class="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-[#4ee468] live-dot"></span>` : ''}
+            </div>
+          ` : ''}
+          <div class="w-full px-1.5 py-1 flex flex-col justify-center min-w-0">
+            <div class="flex items-baseline justify-between gap-1 leading-tight">
+              <div class="flex items-center gap-1 min-w-0 truncate">
+                <span class="font-bold text-[11.5px] sm:text-xs text-[#f1f5f9] truncate">${showDesktopMugshot ? p.fullName : (p.shortName || p.fullName)}</span>
+                ${p.injuryStatus ? `<span class="text-[9px] font-extrabold text-[#ff4d4d] shrink-0">${p.injuryStatus}</span>` : ''}
+                ${badges.join('')}
+              </div>
+              <span class="font-mono-num font-extrabold text-[12.5px] sm:text-sm shrink-0 ${
+                isBye ? 'text-rose-400' : (isLive ? 'text-[#4ee468]' : (isPre && p.currentPts === 0 ? 'text-[#9ca3af]' : 'text-white'))
+              }">${liveScoreStr}</span>
+            </div>
+            <div class="flex items-baseline justify-between gap-1 leading-tight mt-0.5">
+              <div class="min-w-0 truncate">${subTag}</div>
+              <div class="flex items-baseline gap-1 shrink-0 font-mono-num">
+                <span class="text-[10px] ${isLive || isPre ? 'text-[#86efac] font-semibold' : 'text-[#7f8790]'}">${p.improvedProj.toFixed(1)}</span>
+                ${showSleeperComparison && Math.abs(projDiff) >= 0.25 ? `<span class="hidden sm:inline text-[9px] ${projDiff > 0 ? 'text-[#ffe600]' : 'text-rose-400'}">${formatSigned(projDiff, 1)}</span>` : ''}
+              </div>
+            </div>
+            ${swapControl}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderLineupBoard(data, sim) {
+      const subpicker = document.getElementById('lineup-subpicker-bar');
+      const content = document.getElementById('lineup-board-content');
+      const resetBtn = document.getElementById('whatif-reset-btn');
+      if (resetBtn) {
+        if (hasWhatIfEdits) resetBtn.classList.remove('hidden');
+        else resetBtn.classList.add('hidden');
+      }
+
+      const lb = sim.leaderboard;
+      const slots = data.league.starterSlots || [];
+      const slotShort = (s) => s === 'SUPER_FLEX' ? 'SFLX' : (s === 'IDP_FLEX' ? 'IDP' : (s === 'FLEX' ? 'FLX' : s));
+
+      // Initialize default Compare-2 (#2 vs #3 Bubble Battle!) and Single Team (#1)
+      if (!compareLeftId || !lb.some((t) => t.rosterId === compareLeftId)) compareLeftId = (lb[1] || lb[0]).rosterId;
+      if (!compareRightId || !lb.some((t) => t.rosterId === compareRightId) || compareRightId === compareLeftId) {
+        compareRightId = (lb[2] || lb.find((t) => t.rosterId !== compareLeftId) || lb[0]).rosterId;
+      }
+      if (!singleTeamId || !lb.some((t) => t.rosterId === singleTeamId)) singleTeamId = lb[0].rosterId;
+
+      const byId = new Map(lb.map((t) => [t.rosterId, t]));
+
+      // MODE 1: COMPARE 2 SIDE-BY-SIDE (Sleeper / ESPN Mobile Style — Default on Phones!)
+      if (lineupViewMode === 'compare2') {
+        const tA = byId.get(compareLeftId) || lb[1] || lb[0];
+        const tB = byId.get(compareRightId) || lb[2] || lb[1];
+        const mA = mgr(tA.rosterId);
+        const mB = mgr(tB.rosterId);
+        const h2hA = tA.h2hByRosterId?.[tB.rosterId] ?? 0.5;
+        const h2hAPct = Math.max(4, Math.min(96, Math.round(h2hA * 100)));
+
+        const makeOptList = (selectedId) => lb.map((t) => `<option value="${t.rosterId}" class="bg-[#111316]" ${t.rosterId === selectedId ? 'selected' : ''}>#${t.rank} ${mgr(t.rosterId).firstName} (${t.improvedTotalProj.toFixed(1)})</option>`).join('');
+
+        subpicker.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-1.5">
+            <div class="flex items-center gap-1.5 text-[10px] sm:text-xs flex-wrap">
+              <button onclick="selectComparePair(${lb[1].rosterId}, ${lb[2].rosterId})"
+                      class="px-2 py-0.5 rounded font-bold border ${tA.rosterId === lb[1].rosterId && tB.rosterId === lb[2].rosterId ? 'bg-[#184711] text-[#ffe600] border-[#e8c500]' : 'bg-[#1a1d22] text-[#cbd5e1] border-[#3a3f47]'}">
+                🔥 Bubble (#2 vs #3)
+              </button>
+              <button onclick="selectComparePair(${lb[0].rosterId}, ${lb[1].rosterId})"
+                      class="px-2 py-0.5 rounded font-bold border ${tA.rosterId === lb[0].rosterId && tB.rosterId === lb[1].rosterId ? 'bg-[#184711] text-[#ffe600] border-[#e8c500]' : 'bg-[#1a1d22] text-[#cbd5e1] border-[#3a3f47]'}">
+                #1 vs #2
+              </button>
+              <button onclick="selectComparePair(${lb[2].rosterId}, ${lb[3].rosterId})"
+                      class="px-2 py-0.5 rounded font-bold border ${tA.rosterId === lb[2].rosterId && tB.rosterId === lb[3].rosterId ? 'bg-[#184711] text-[#ffe600] border-[#e8c500]' : 'bg-[#1a1d22] text-[#cbd5e1] border-[#3a3f47]'}">
+                #3 vs #4
+              </button>
+            </div>
+            <div class="flex items-center gap-1 text-[10.5px] sm:text-xs">
+              <select onchange="selectComparePair(this.value, ${tB.rosterId})" class="fc-black-pill px-1.5 py-0.5 rounded text-white font-bold">${makeOptList(tA.rosterId)}</select>
+              <span class="text-[#9ca3af] font-bold">vs</span>
+              <select onchange="selectComparePair(${tA.rosterId}, this.value)" class="fc-black-pill px-1.5 py-0.5 rounded text-white font-bold">${makeOptList(tB.rosterId)}</select>
+            </div>
+          </div>
+        `;
+
+        const rowsHtml = slots.map((slot, idx) => `
+          <div class="grid grid-cols-[minmax(0,1fr)_28px_minmax(0,1fr)] sm:grid-cols-12 gap-0.5 sm:gap-1 items-stretch">
+            <div class="sm:col-span-5 min-w-0">${renderPlayerCellCompact(tA.starters[idx], tA, false, true)}</div>
+            <div class="sm:col-span-2 fc-pos-box flex items-center justify-center font-extrabold text-[9.5px] sm:text-xs">${slotShort(slot)}</div>
+            <div class="sm:col-span-5 min-w-0">${renderPlayerCellCompact(tB.starters[idx], tB, false, true)}</div>
+          </div>
+        `).join('');
+
+        let benchHtml = '';
+        if (showBench) {
+          const maxB = Math.max(tA.bench.length, tB.bench.length);
+          const bRows = [];
+          for (let i = 0; i < maxB; i++) {
+            bRows.push(`
+              <div class="grid grid-cols-[minmax(0,1fr)_28px_minmax(0,1fr)] sm:grid-cols-12 gap-0.5 sm:gap-1 items-stretch opacity-95">
+                <div class="sm:col-span-5 min-w-0">${renderPlayerCellCompact(tA.bench[i], tA, true, true)}</div>
+                <div class="sm:col-span-2 fc-pos-box flex items-center justify-center font-extrabold text-[9.5px] sm:text-xs text-[#9ca3af]">BE</div>
+                <div class="sm:col-span-5 min-w-0">${renderPlayerCellCompact(tB.bench[i], tB, true, true)}</div>
+              </div>
+            `);
+          }
+          benchHtml = `<div class="mt-2 pt-2 border-t-2 border-[#2a5c20] space-y-0.5"><div class="text-[10px] font-bold text-[#bbf7d0] px-1 mb-1">BENCH (BE) — Unlocked pre-game bench shows "⇄ What-If Swap"</div>${bRows.join('')}</div>`;
+        }
+
+        content.innerHTML = `
+          <!-- Sleeper/ESPN Compare-2 Scoreboard Header -->
+          <div class="mb-2 p-2 rounded bg-black/35 border border-[#2e6e23]">
+            <div class="grid grid-cols-2 gap-2">
+              <div class="fc-metal-card rounded-xs px-2 py-1.5 flex items-center justify-between gap-1" style="border-left:3px solid ${mA.color}">
+                <div class="min-w-0">
+                  <div class="text-xs sm:text-sm font-black text-white truncate">#${tA.rank} ${mA.firstName}</div>
+                  <div class="text-[10px] font-mono-num text-[#ffe600] font-bold">Proj ${tA.improvedTotalProj.toFixed(1)} • Adv ${formatPct(tA.advanceProb)}</div>
+                </div>
+                <div class="text-lg sm:text-2xl font-black font-mono-num text-white shrink-0">${tA.currentPts.toFixed(2)}</div>
+              </div>
+              <div class="fc-metal-card rounded-xs px-2 py-1.5 flex items-center justify-between gap-1" style="border-right:3px solid ${mB.color}">
+                <div class="text-lg sm:text-2xl font-black font-mono-num text-white shrink-0">${tB.currentPts.toFixed(2)}</div>
+                <div class="min-w-0 text-right">
+                  <div class="text-xs sm:text-sm font-black text-white truncate">#${tB.rank} ${mB.firstName}</div>
+                  <div class="text-[10px] font-mono-num text-[#ffe600] font-bold">Proj ${tB.improvedTotalProj.toFixed(1)} • Adv ${formatPct(tB.advanceProb)}</div>
+                </div>
+              </div>
+            </div>
+            <div class="mt-1.5">
+              <div class="h-1.5 w-full rounded-full overflow-hidden flex bg-[#2a2e35]">
+                <div style="width:${h2hAPct}%; background:${mA.color}" class="h-full"></div>
+                <div style="width:${100 - h2hAPct}%; background:${mB.color}" class="h-full"></div>
+              </div>
+              <div class="flex justify-between text-[10px] font-mono-num text-[#cbd5e1] mt-0.5">
+                <span>${mA.firstName} H2H: <b class="text-white">${formatPct(h2hA)}</b></span>
+                <span class="text-[#ffe600] font-bold">Cut: ${sim.cutLine.expectedCutImproved.toFixed(1)}</span>
+                <span>${mB.firstName} H2H: <b class="text-white">${formatPct(1 - h2hA)}</b></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-0.5">
+            ${rowsHtml}
+            ${benchHtml}
+          </div>
+        `;
+        return;
+      }
+
+      // MODE 2: SINGLE TEAM FULL ROSTER
+      if (lineupViewMode === 'single') {
+        const t = byId.get(singleTeamId) || lb[0];
+        const m = mgr(t.rosterId);
+        subpicker.innerHTML = `
+          <div class="grid grid-cols-4 gap-1">
+            ${lb.map((team) => {
+              const tm = mgr(team.rosterId);
+              const active = team.rosterId === t.rosterId;
+              return `
+                <button onclick="selectSingleTeam(${team.rosterId})"
+                        class="py-1 px-1.5 rounded text-center transition-all border ${active ? 'bg-[#184711] border-[#4ee468] text-white' : 'bg-[#1a1d22] border-[#363b42] text-[#cbd5e1]'}">
+                  <div class="text-[11px] sm:text-xs font-black truncate">#${team.rank} ${tm.firstName}</div>
+                  <div class="text-[9.5px] font-mono-num text-[#ffe600]">${team.improvedTotalProj.toFixed(1)} • ${Math.round(team.advanceProb * 100)}%</div>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        `;
+
+        const starterRows = slots.map((slot, idx) => {
+          const p = t.starters[idx];
+          return `
+            <div class="grid grid-cols-[36px_minmax(0,1fr)] gap-1 items-stretch">
+              <div class="fc-pos-box flex items-center justify-center font-extrabold text-[10px] sm:text-xs">${slotShort(slot)}</div>
+              <div class="min-w-0">${renderPlayerCellCompact(p, t, false, true)}</div>
+            </div>
+          `;
+        }).join('');
+
+        let benchHtml = '';
+        if (showBench) {
+          const bRows = (t.bench || []).map((p) => `
+            <div class="grid grid-cols-[36px_minmax(0,1fr)] gap-1 items-stretch opacity-95">
+              <div class="fc-pos-box flex items-center justify-center font-extrabold text-[10px] text-[#9ca3af]">BE</div>
+              <div class="min-w-0">${renderPlayerCellCompact(p, t, true, true)}</div>
+            </div>
+          `).join('');
+          benchHtml = `<div class="mt-2.5 pt-2 border-t-2 border-[#2a5c20] space-y-0.5"><div class="text-[10.5px] font-bold text-[#bbf7d0] px-1 mb-1">BENCH — ${m.firstName} (${t.teamName})</div>${bRows}</div>`;
+        }
+
+        content.innerHTML = `
+          <div class="mb-2 p-2.5 rounded fc-metal-card flex flex-wrap items-center justify-between gap-2" style="border-left:4px solid ${m.color}">
+            <div class="flex items-center gap-2">
+              <img src="${t.avatarUrl || 'https://sleepercdn.com/images/v2/icons/player_default.webp'}" class="w-9 h-9 rounded-full object-cover border-2" style="border-color:${m.color}" />
+              <div>
+                <div class="text-sm sm:text-base font-black text-white">#${t.rank} ${m.firstName} — ${t.teamName}</div>
+                <div class="text-[11px] text-[#bbf7d0] font-mono-num">Live: <b class="text-white">${t.currentPts.toFixed(2)}</b> • Proj: <b class="text-[#ffe600]">${t.improvedTotalProj.toFixed(2)}</b> • Target Needed: ~${t.targetScoreToAdvance.toFixed(1)}</div>
+              </div>
+            </div>
+            <div class="font-mono-num text-right">
+              <span class="px-2 py-1 rounded font-black text-xs ${t.advanceProb >= 0.5 ? 'bg-[#184711] text-[#4ee468] border border-[#4ee468]' : 'bg-[#2a171c] text-rose-300 border border-rose-500/60'}">
+                ${formatPct(t.advanceProb)} Advance
+              </span>
+            </div>
+          </div>
+          <div class="space-y-0.5">${starterRows}${benchHtml}</div>
+        `;
+        return;
+      }
+
+      // MODE 3: ALL 4 TEAMS SIDE-BY-SIDE (4-Column Turf Grid on Desktop; Clean 2×2 Slot Cards on Mobile!)
+      subpicker.innerHTML = `
+        <div class="flex items-center justify-between text-[10.5px] sm:text-xs text-[#bbf7d0]">
+          <span>Showing all 4 Play-In lineups sorted by live rank (<b class="text-[#4ee468]">#1 &amp; #2 IN</b> vs <b class="text-[#cbd5e1]">#3 &amp; #4 OUT</b>)</span>
+          <span class="hidden sm:inline font-mono-num text-[#ffe600]">Cut Line: ${sim.cutLine.expectedCutImproved.toFixed(2)} pts</span>
+        </div>
+      `;
+
+      // Desktop 4-Column Turf Table
+      const desktopHeader = `
+        <div class="hidden lg:grid grid-cols-[54px_repeat(4,minmax(0,1fr))] gap-1 mb-1">
+          <div class="fc-pos-box flex items-center justify-center text-[10px] font-black uppercase rounded-xs">SLOT</div>
+          ${lb.map((t) => {
+            const tm = mgr(t.rosterId);
+            const isIn = t.rank <= 2;
+            return `
+              <div class="px-2 py-1.5 rounded-xs ${isIn ? 'fc-metal-card-in' : 'fc-metal-card-out'}" style="border-top:2px solid ${tm.color}">
+                <div class="flex items-center justify-between gap-1">
+                  <span class="font-black text-xs text-white truncate">#${t.rank} ${tm.firstName} <span class="font-normal text-[#cbd5e1] text-[10.5px]">(${t.teamName})</span></span>
+                  <span class="font-mono-num text-[11px] font-black ${isIn ? 'text-[#4ee468]' : 'text-[#cbd5e1]'}">${formatPct(t.advanceProb)}</span>
+                </div>
+                <div class="flex items-baseline justify-between mt-0.5 font-mono-num">
+                  <span class="text-[11px] text-[#ffe600] font-bold">Proj ${t.improvedTotalProj.toFixed(1)}</span>
+                  <span class="text-base font-black text-white">${t.currentPts.toFixed(2)}</span>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+
+      const desktopRows = slots.map((slot, idx) => `
+        <div class="hidden lg:grid grid-cols-[54px_repeat(4,minmax(0,1fr))] gap-1 items-stretch">
+          <div class="fc-pos-box flex items-center justify-center font-extrabold text-xs">${slotShort(slot)}</div>
+          ${lb.map((t) => `<div class="min-w-0">${renderPlayerCellCompact(t.starters[idx], t, false, false)}</div>`).join('')}
+        </div>
+      `).join('');
+
+      let desktopBench = '';
+      if (showBench) {
+        const maxB = Math.max(...lb.map((t) => (t.bench || []).length));
+        const bRows = [];
+        for (let i = 0; i < maxB; i++) {
+          bRows.push(`
+            <div class="hidden lg:grid grid-cols-[54px_repeat(4,minmax(0,1fr))] gap-1 items-stretch opacity-95">
+              <div class="fc-pos-box flex items-center justify-center font-extrabold text-xs text-[#9ca3af]">BE</div>
+              ${lb.map((t) => `<div class="min-w-0">${renderPlayerCellCompact(t.bench[i], t, true, false)}</div>`).join('')}
+            </div>
+          `);
+        }
+        desktopBench = `<div class="hidden lg:block mt-2.5 pt-2 border-t-2 border-[#2a5c20] space-y-0.5"><div class="text-xs font-bold text-[#bbf7d0] px-1 mb-1">BENCH (BE) — Unlocked pre-game players support "⇄ What-If Swap"</div>${bRows.join('')}</div>`;
+      }
+
+      // Mobile All-4 Compact Slot Cards (2×2 mini-grid per slot so zero horizontal overflow!)
+      const mobileAll4Html = `
+        <div class="lg:hidden space-y-2">
+          ${slots.map((slot, idx) => `
+            <div class="bg-black/30 border border-[#2a5c20] rounded p-1">
+              <div class="text-[10px] font-black uppercase tracking-wider text-[#ffe600] px-1 mb-1 flex items-center justify-between">
+                <span>${slotShort(slot)} SLOT</span>
+                <span class="text-[#9ae6b4] font-normal">Live / Proj</span>
+              </div>
+              <div class="grid grid-cols-2 gap-1">
+                ${lb.map((t) => {
+                  const tm = mgr(t.rosterId);
+                  const p = t.starters[idx];
+                  return `
+                    <div class="min-w-0">
+                      <div class="text-[9px] font-extrabold uppercase px-1 py-0.2 flex justify-between bg-black/50" style="color:${tm.color}">
+                        <span>#${t.rank} ${tm.firstName}</span>
+                        <span class="text-[#9ca3af]">${Math.round(t.advanceProb * 100)}%</span>
+                      </div>
+                      ${renderPlayerCellCompact(p, t, false, false)}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+
+      content.innerHTML = `${desktopHeader}<div class="space-y-0.5">${desktopRows}${desktopBench}</div>${mobileAll4Html}`;
+    }
+
+    function renderOddsTab(data, sim) {
+      const lb = sim.leaderboard;
+      const cut = sim.cutLine;
+
+      // 1. All 6 Advancing Pairs
+      const pairsEl = document.getElementById('advancing-pairs-list');
+      if (pairsEl) {
+        pairsEl.innerHTML = sim.advancingPairs.map((pair, idx) => {
+          const mA = mgr(pair.rosterIds[0]);
+          const mB = mgr(pair.rosterIds[1]);
+          const pct = Math.max(1, pair.prob * 100);
+          return `
+            <div class="fc-metal-card rounded-sm p-2.5">
+              <div class="flex items-center justify-between text-xs sm:text-sm mb-1.5">
+                <div class="flex items-center gap-1.5 font-extrabold text-white">
+                  <span class="font-mono-num text-[#9ca3af] text-xs">#${idx + 1}</span>
+                  <span class="w-2.5 h-2.5 rounded-full" style="background:${mA.color}"></span>
+                  <span>${mA.firstName}</span>
+                  <span class="text-[#9ca3af] font-normal text-xs">&amp;</span>
+                  <span class="w-2.5 h-2.5 rounded-full" style="background:${mB.color}"></span>
+                  <span>${mB.firstName}</span>
+                  <span class="hidden sm:inline text-[11px] font-normal text-[#9ca3af]">(${pair.teamA} + ${pair.teamB})</span>
+                </div>
+                <span class="font-mono-num font-black text-sm ${idx === 0 ? 'text-[#4ee468]' : 'text-[#ffe600]'}">${formatPct(pair.prob)}</span>
+              </div>
+              <div class="h-2.5 w-full fc-inset-box rounded-full overflow-hidden">
+                <div style="width:${pct.toFixed(1)}%" class="h-full rounded-full ${idx === 0 ? 'bg-gradient-to-r from-[#198c32] to-[#4ee468]' : 'bg-gradient-to-r from-[#2e6e23] to-[#e8c500]'}"></div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      // 2. 4×4 Finish Matrix
+      const fBody = document.getElementById('finish-matrix-tbody');
+      if (fBody) {
+        fBody.innerHTML = lb.map((t) => {
+          const m = mgr(t.rosterId);
+          return `
+            <tr class="${t.rank <= 2 ? 'bg-[#183614]/55' : ''}">
+              <td class="py-2 px-2 font-sans">
+                <div class="flex items-center gap-1.5">
+                  <span class="w-2 h-4 rounded-xs shrink-0" style="background:${m.color}"></span>
+                  <span class="font-extrabold text-white">${m.firstName}</span>
+                </div>
+              </td>
+              <td class="py-2 px-1.5 text-right font-black ${t.advanceProb >= 0.5 ? 'text-[#4ee468]' : 'text-rose-300'}">${formatPct(t.advanceProb)}</td>
+              <td class="py-2 px-1.5 text-right text-white font-bold">${formatPct(t.finishProbs[0])}</td>
+              <td class="py-2 px-1.5 text-right text-[#86efac]">${formatPct(t.finishProbs[1])}</td>
+              <td class="py-2 px-1.5 text-right text-[#cbd5e1]">${formatPct(t.finishProbs[2])}</td>
+              <td class="py-2 px-1.5 text-right text-rose-300">${formatPct(t.finishProbs[3])}</td>
+              <td class="py-2 px-2 text-right text-[#ffe600] font-bold">${t.targetScoreToAdvance.toFixed(1)}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      // 3. 4×4 Pairwise H2H Matrix
+      const hHead = document.getElementById('h2h-matrix-thead');
+      const hBody = document.getElementById('h2h-matrix-tbody');
+      if (hHead && hBody) {
+        hHead.innerHTML = `
+          <tr class="fc-metal-card text-[10px] sm:text-[11px] text-[#cbd5e1] uppercase font-extrabold">
+            <th class="py-2 px-2 text-left">Manager vs ➔</th>
+            ${lb.map((t) => `<th class="py-2 px-1.5" style="color:${mgr(t.rosterId).color}">${mgr(t.rosterId).firstName}</th>`).join('')}
+          </tr>
+        `;
+        hBody.innerHTML = lb.map((rowT) => {
+          const rm = mgr(rowT.rosterId);
+          return `
+            <tr>
+              <td class="py-2 px-2 text-left font-sans font-extrabold text-white" style="border-left:3px solid ${rm.color}">${rm.firstName}</td>
+              ${lb.map((colT) => {
+                if (rowT.rosterId === colT.rosterId) {
+                  return `<td class="py-2 px-1.5 text-[#52575f] bg-black/30">—</td>`;
+                }
+                const p = rowT.h2hByRosterId?.[colT.rosterId] ?? 0.5;
+                return `<td class="py-2 px-1.5 font-bold ${p >= 0.55 ? 'text-[#4ee468] bg-[#184711]/35' : (p <= 0.45 ? 'text-rose-300' : 'text-[#ffe600]')}">${formatPct(p)}</td>`;
+              }).join('')}
+            </tr>
+          `;
+        }).join('');
+      }
+
+      // 4. Cut Line Histogram & Diagnostics
+      const hist = cut.histogram || [];
+      const maxCount = Math.max(1, ...hist.map((b) => b.count));
+      const histEl = document.getElementById('cutline-histogram-chart');
+      if (histEl) {
+        histEl.innerHTML = hist.map((b) => {
+          const hPct = Math.max(4, Math.round((b.count / maxCount) * 100));
+          const isNearMean = b.binStart <= cut.expectedCutImproved && b.binEnd >= cut.expectedCutImproved;
+          const isNearSlp = b.binStart <= cut.staticCutSleeper && b.binEnd >= cut.staticCutSleeper;
+          const barColor = isNearMean ? 'bg-[#4ee468]' : (isNearSlp ? 'bg-[#ffe600]' : 'bg-[#24ab44]/65 hover:bg-[#4ee468]');
+          return `
+            <div class="flex-1 flex flex-col items-center justify-end h-full group relative">
+              <div style="height:${hPct}%" class="w-full rounded-t-xs ${barColor} transition-all"></div>
+              <div class="hidden group-hover:block absolute -top-7 bg-black border border-[#4ee468] text-white text-xs font-mono-num px-1.5 py-0.5 rounded whitespace-nowrap z-20">
+                ${b.binMid.toFixed(1)} pts (${(b.density * 100).toFixed(1)}%)
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      if (hist.length) {
+        setT('hist-min-label', hist[0].binStart.toFixed(1));
+        setT('hist-max-label', hist[hist.length - 1].binEnd.toFixed(1));
+      }
+      setT('hist-mean-label', cut.expectedCutImproved.toFixed(2));
+      setT('diag-imp-cut', `${cut.expectedCutImproved.toFixed(2)} pts`);
+      setT('diag-second-avg', `${cut.expectedSecondPlace.toFixed(2)} pts`);
+      setT('diag-third-avg', `${cut.expectedThirdPlace.toFixed(2)} pts`);
+      setT('diag-slp-cut', `${cut.staticCutSleeper.toFixed(2)} pts`);
+      setT('diag-cut-ci80', `${cut.p10.toFixed(1)} – ${cut.p90.toFixed(1)} pts`);
+    }
+
+    function renderGamesTab(data, sim) {
+      const container = document.getElementById('nfl-rooting-grid');
+      if (!container) return;
+      const games = data.nflGames || [];
+      const lb = sim.leaderboard || [];
+
+      const order = { in_game: 0, pre_game: 1, complete: 2 };
+      const enriched = games.map((g) => {
+        const teamSet = new Set([g.awayTeam, g.homeTeam]);
+        const involvedPlayers = [];
+        for (const t of lb) {
+          for (const p of (t.starters || [])) {
+            if (p && teamSet.has(p.team)) {
+              involvedPlayers.push({ player: p, manager: mgr(t.rosterId), rank: t.rank });
+            }
+          }
+        }
+        return { game: g, involvedPlayers };
+      }).filter((x) => !onlyPlayInGames || x.involvedPlayers.length > 0)
+        .sort((a, b) => (order[a.game.status] ?? 3) - (order[b.game.status] ?? 3) || b.involvedPlayers.length - a.involvedPlayers.length);
+
+      if (!enriched.length) {
+        container.innerHTML = `<div class="col-span-full text-center text-sm text-[#bbf7d0] py-8">No matching NFL games found for Week ${data.league.week}.</div>`;
+        return;
+      }
+
+      container.innerHTML = enriched.map(({ game: g, involvedPlayers }) => {
+        const isLive = g.status === 'in_game';
+        const isPre = g.status === 'pre_game';
+        const statusLabel = isLive
+          ? `<span class="text-[#4ee468] font-black flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-[#4ee468] live-dot"></span>Q${g.quarter} ${g.clock}</span>`
+          : (isPre ? `<span class="text-[#cbd5e1] font-bold">${g.clock}</span>` : `<span class="text-[#9ca3af] font-bold">FINAL</span>`);
+
+        return `
+          <div class="fc-metal-card rounded p-2.5 flex flex-col justify-between ${isLive ? 'border-l-2 !border-l-[#4ee468]' : ''}">
+            <div class="flex items-center justify-between pb-1.5 mb-2 border-b border-white/10">
+              <div class="flex items-center gap-2 font-mono-num text-sm font-black text-white">
+                <span class="${g.possession === g.awayTeam ? 'text-[#ffe600]' : ''}">${g.awayTeam}${isLive && g.possession === g.awayTeam ? '🏈' : ''}</span>
+                ${!isPre ? `<span class="text-[#ffe600]">${g.awayScore}</span>` : ''}
+                <span class="text-[#7f8790] text-xs">@</span>
+                <span class="${g.possession === g.homeTeam ? 'text-[#ffe600]' : ''}">${g.homeTeam}${isLive && g.possession === g.homeTeam ? '🏈' : ''}</span>
+                ${!isPre ? `<span class="text-[#ffe600]">${g.homeScore}</span>` : ''}
+              </div>
+              <div class="flex items-center gap-1.5 text-[11px]">
+                ${g.redZone ? '<span class="px-1 rounded bg-[#d91b1b] text-white font-black text-[10px]">RZ</span>' : ''}
+                ${statusLabel}
+              </div>
+            </div>
+
+            <div class="space-y-1">
+              ${involvedPlayers.map(({ player: p, manager: m }) => `
+                <div class="fc-inset-box rounded-xs px-2 py-1 flex items-center justify-between gap-2 text-xs">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="px-1.5 py-0.2 rounded-xs text-[9.5px] font-black uppercase border shrink-0 ${m.bgPill}">${m.firstName}</span>
+                    <span class="font-bold text-white truncate">${p.shortName || p.fullName}</span>
+                    <span class="text-[10px] text-[#9ca3af] shrink-0">${p.position} • ${p.team}</span>
+                  </div>
+                  <div class="font-mono-num text-right shrink-0">
+                    <span class="font-black ${isLive ? 'text-[#4ee468]' : 'text-white'}">${p.currentPts.toFixed(1)}</span>
+                    <span class="text-[10px] text-[#9ca3af] ml-1">(${p.improvedProj.toFixed(1)})</span>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderAll(data, sim) {
+      if (!data || !sim) return;
+      const badgeEl = document.getElementById('season-badge');
+      if (badgeEl) badgeEl.textContent = `Week ${data.league.week} • Top 2 of 4 Advance`;
+
+      populateWeekDropdown(data.league.currentNflWeek, data.league.week);
+
+      // Show subtle preview notice ONLY when viewing a future week before kickoff
+      const previewBanner = document.getElementById('preview-mode-banner');
+      const previewBtn = document.getElementById('preview-autosub-btn');
+      const previewTxt = document.getElementById('preview-banner-text');
+      const isFutureWeek = data.league.week > data.league.currentNflWeek;
+      if (previewBanner) {
+        if (isFutureWeek) {
+          previewBanner.classList.remove('hidden');
+          const usingAuto = Boolean(data.autoSubByeOut);
+          if (previewTxt) {
+            previewTxt.innerHTML = usingAuto
+              ? `<strong>Week ${data.league.week} Preview Mode:</strong> BYE/OUT placeholders are auto-filled from bench until managers set Week ${data.league.week} lineups.`
+              : `<strong>Week ${data.league.week} Preview Mode (Raw Lineups):</strong> Showing current Sleeper lineups as-is including BYE/OUT placeholders.`;
+          }
+          if (previewBtn) {
+            previewBtn.textContent = usingAuto ? 'Switch to Raw Lineups' : 'Auto-Fill BYE/OUT Placeholders';
+          }
+        } else {
+          previewBanner.classList.add('hidden');
+        }
+      }
+
+      updateLineupViewButtons();
+      renderNflTicker(data.nflGames, sim);
+      renderTopCutBanner(data, sim);
+      renderStandingsBoard(data, sim);
+      renderLineupBoard(data, sim);
+      renderOddsTab(data, sim);
+      renderGamesTab(data, sim);
+
+      for (const t of sim.leaderboard) {
+        previousScores[t.rosterId] = t.currentPts;
+      }
+    }
+
+    async function fetchLiveState(force = false) {
+      if (hasWhatIfEdits && !force) return; // Don't overwrite active What-If edits during background poll
+      try {
+        // Discover current NFL week first on initial load so we know whether Week 14 is still a future preview week
+        if (lastKnownNflWeek === null) {
+          const nflState = await fetch('https://api.sleeper.app/v1/state/nfl').then((r) => r.json()).catch(() => null);
+          if (nflState) lastKnownNflWeek = Number(nflState.display_week || nflState.week || 12);
+        }
+
+        const effectiveAutoSub = getEffectiveAutoSub();
+        const data = await window.SleeperTrackerEngine.getLeagueLiveState(
+          activeLeagueId,
+          selectedWeek,
+          force,
+          effectiveAutoSub,
+          1.0
+        );
+
+        lastKnownNflWeek = data.league.currentNflWeek;
+        currentState = data;
+        currentPlayInSim = window.SleeperTrackerEngine.runPlayInSimulation(data.rostersData, PLAYIN_ROSTER_IDS, 2, 10000);
+        renderAll(currentState, currentPlayInSim);
+        countdownSec = 10;
+      } catch (err) {
+        console.error('Failed to fetch play-in live state:', err);
+      }
+    }
+
+    setInterval(() => {
+      countdownSec--;
+      if (countdownSec <= 0) {
+        countdownSec = 10;
+        fetchLiveState(false);
+      }
+      const el = document.getElementById('countdown-label');
+      if (el) el.textContent = `${countdownSec}s`;
+    }, 1000);
+
+    switchTab(activeTab);
+    fetchLiveState(false);
+  </script>
+</body>
+</html>

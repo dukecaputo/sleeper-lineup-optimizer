@@ -1692,6 +1692,383 @@
   }
 
   /**
+   * 4-WAY PLAY-IN CORRELATED MONTE CARLO SIMULATION (TOP K OF N ADVANCE)
+   * Simulates 10,000 correlated NFL game slates across the 4 play-in teams (Joe, Chris, Tim, Garrett)
+   * using Block-Cholesky game/stack correlations and right-skewed √t remaining variance.
+   * Returns exact advancing odds, 1st/2nd/3rd/4th finish probabilities, all 6 advancing pair odds,
+   * pairwise H2H odds matrix, and the simulated Top-2 Cut Line distribution.
+   */
+  function runPlayInSimulation(rostersData, playInRosterIds = [5, 10, 4, 9], topK = 2, numSims = 10000) {
+    const rng = new FastRNG(20261214);
+    const idSet = new Set(playInRosterIds.map(Number));
+    const orderedRosters = playInRosterIds
+      .map((rid) => rostersData.find((r) => Number(r.rosterId) === Number(rid)))
+      .filter(Boolean);
+
+    if (orderedRosters.length < 2) return null;
+    const n = orderedRosters.length;
+    const spots = Math.min(topK, n - 1);
+
+    // Collect all unique active starters across the play-in teams, grouped by NFL gameId
+    const playersById = new Map();
+    const gameBuckets = new Map();
+    for (const r of orderedRosters) {
+      for (const p of (r.starters || [])) {
+        if (p && p.playerId !== '0' && (p.remMeanImproved > 0.001 || p.remSdImproved > 0.001)) {
+          if (!playersById.has(p.playerId)) {
+            playersById.set(p.playerId, p);
+            const gKey = p.gameId || `solo_${p.playerId}`;
+            if (!gameBuckets.has(gKey)) gameBuckets.set(gKey, []);
+            gameBuckets.get(gKey).push(p);
+          }
+        }
+      }
+    }
+
+    // Build per-game Block-Cholesky correlation matrices
+    const gameBlocks = [];
+    const playerSimSlot = new Map();
+    let totalActivePlayers = 0;
+
+    for (const [, bucket] of gameBuckets.entries()) {
+      const m = bucket.length;
+      const corr = Array.from({ length: m }, () => new Float64Array(m));
+      for (let i = 0; i < m; i++) {
+        corr[i][i] = 1.0;
+        for (let j = i + 1; j < m; j++) {
+          const c = computePairwisePlayerCorrelation(bucket[i], bucket[j]);
+          corr[i][j] = c;
+          corr[j][i] = c;
+        }
+      }
+      const L = computeCholeskyFactor(corr);
+      const globalIndices = new Int32Array(m);
+      for (let i = 0; i < m; i++) {
+        const gIdx = totalActivePlayers++;
+        globalIndices[i] = gIdx;
+        playerSimSlot.set(bucket[i].playerId, gIdx);
+      }
+      gameBlocks.push({ m, L, players: bucket, globalIndices });
+    }
+
+    const compiledTeams = orderedRosters.map((r, idx) => {
+      const starterSimIndices = [];
+      for (const p of (r.starters || [])) {
+        if (p && p.playerId !== '0' && (p.remMeanImproved > 0.001 || p.remSdImproved > 0.001)) {
+          const slotIdx = playerSimSlot.get(p.playerId);
+          if (slotIdx !== undefined) starterSimIndices.push(slotIdx);
+        }
+      }
+      return {
+        idx,
+        rosterId: r.rosterId,
+        currentPts: r.currentPts || 0,
+        starterSimIndices: new Int32Array(starterSimIndices)
+      };
+    });
+
+    const allTeamsDone = compiledTeams.every((ct) => ct.starterSimIndices.length === 0);
+
+    const advanceImp = new Float64Array(n);
+    const advanceSlp = new Float64Array(n);
+    const rankCounts = Array.from({ length: n }, () => new Float64Array(n));
+    const h2hWins = Array.from({ length: n }, () => new Float64Array(n));
+    const pairCounts = new Map();
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        pairCounts.set(`${i}_${j}`, 0);
+      }
+    }
+
+    const scoreSumImp = new Float64Array(n);
+    const scoreSqSumImp = new Float64Array(n);
+    const teamSamplesImp = Array.from({ length: n }, () => new Float64Array(numSims));
+    const cutoffSamplesImp = new Float64Array(numSims);
+    const cutoffSamplesSlp = new Float64Array(numSims);
+    const secondPlaceSamplesImp = new Float64Array(numSims);
+    const thirdPlaceSamplesImp = new Float64Array(numSims);
+    const targetToAdvanceSum = new Float64Array(n);
+
+    const playerRemImp = new Float64Array(totalActivePlayers);
+    const playerRemSlp = new Float64Array(totalActivePlayers);
+    const epsBuf = new Float64Array(32);
+
+    const trialImp = new Float64Array(n);
+    const trialSlp = new Float64Array(n);
+    const orderIdx = new Int32Array(n);
+    const orderSlpIdx = new Int32Array(n);
+    const otherBuf = new Float64Array(Math.max(1, n - 1));
+
+    for (let s = 0; s < numSims; s++) {
+      for (let b = 0; b < gameBlocks.length; b++) {
+        const blk = gameBlocks[b];
+        const m = blk.m;
+        const L = blk.L;
+        for (let i = 0; i < m; i++) epsBuf[i] = rng.nextGaussian();
+        for (let i = 0; i < m; i++) {
+          let zCorr = 0;
+          const rowL = L[i];
+          for (let j = 0; j <= i; j++) zCorr += rowL[j] * epsBuf[j];
+          const pl = blk.players[i];
+          const gIdx = blk.globalIndices[i];
+          playerRemImp[gIdx] = sampleSkewedRemaining(zCorr, pl.remMeanImproved, pl.remSdImproved, pl.skewness);
+          playerRemSlp[gIdx] = Math.max(0, pl.remMeanSleeper + pl.remSdSleeper * epsBuf[i]);
+        }
+      }
+
+      for (let i = 0; i < n; i++) {
+        const ct = compiledTeams[i];
+        let remI = 0;
+        let remS = 0;
+        const ids = ct.starterSimIndices;
+        for (let k = 0; k < ids.length; k++) {
+          const gIdx = ids[k];
+          remI += playerRemImp[gIdx];
+          remS += playerRemSlp[gIdx];
+        }
+        const totI = ct.currentPts + remI;
+        const totS = ct.currentPts + remS;
+        trialImp[i] = totI;
+        trialSlp[i] = totS;
+        teamSamplesImp[i][s] = totI;
+        scoreSumImp[i] += totI;
+        scoreSqSumImp[i] += totI * totI;
+        orderIdx[i] = i;
+        orderSlpIdx[i] = i;
+      }
+
+      // Insertion sort descending on orderIdx (n=4 is tiny & zero-allocation!)
+      for (let a = 1; a < n; a++) {
+        const key = orderIdx[a];
+        const keyVal = trialImp[key];
+        let b = a - 1;
+        while (b >= 0 && trialImp[orderIdx[b]] < keyVal) {
+          orderIdx[b + 1] = orderIdx[b];
+          b--;
+        }
+        orderIdx[b + 1] = key;
+      }
+
+      for (let a = 1; a < n; a++) {
+        const key = orderSlpIdx[a];
+        const keyVal = trialSlp[key];
+        let b = a - 1;
+        while (b >= 0 && trialSlp[orderSlpIdx[b]] < keyVal) {
+          orderSlpIdx[b + 1] = orderSlpIdx[b];
+          b--;
+        }
+        orderSlpIdx[b + 1] = key;
+      }
+
+      const s2Imp = trialImp[orderIdx[spots - 1]];
+      const s3Imp = trialImp[orderIdx[spots]];
+      cutoffSamplesImp[s] = 0.5 * (s2Imp + s3Imp);
+      secondPlaceSamplesImp[s] = s2Imp;
+      thirdPlaceSamplesImp[s] = s3Imp;
+      cutoffSamplesSlp[s] = 0.5 * (trialSlp[orderSlpIdx[spots - 1]] + trialSlp[orderSlpIdx[spots]]);
+
+      // Assign exact ranks & advancing credit with proper tie handling (Improved)
+      let pos = 0;
+      while (pos < n) {
+        let end = pos + 1;
+        while (end < n && Math.abs(trialImp[orderIdx[end]] - trialImp[orderIdx[pos]]) < 1e-6) {
+          end++;
+        }
+        const tieCount = end - pos;
+        const spotsInGroup = Math.max(0, Math.min(end, spots) - pos);
+        const advFrac = spotsInGroup / tieCount;
+        for (let r = pos; r < end; r++) {
+          const teamI = orderIdx[r];
+          advanceImp[teamI] += advFrac;
+          for (let slotRank = pos; slotRank < end; slotRank++) {
+            rankCounts[teamI][slotRank] += 1 / tieCount;
+          }
+        }
+        pos = end;
+      }
+
+      // Assign advancing credit (Sleeper baseline)
+      let posS = 0;
+      while (posS < n) {
+        let endS = posS + 1;
+        while (endS < n && Math.abs(trialSlp[orderSlpIdx[endS]] - trialSlp[orderSlpIdx[posS]]) < 1e-6) {
+          endS++;
+        }
+        const tieCountS = endS - posS;
+        const spotsInGroupS = Math.max(0, Math.min(endS, spots) - posS);
+        const advFracS = spotsInGroupS / tieCountS;
+        for (let r = posS; r < endS; r++) {
+          advanceSlp[orderSlpIdx[r]] += advFracS;
+        }
+        posS = endS;
+      }
+
+      // Track Top-2 Advancing Pair (for spots === 2)
+      if (spots === 2) {
+        const t0 = orderIdx[0];
+        const t1 = orderIdx[1];
+        const pKey = t0 < t1 ? `${t0}_${t1}` : `${t1}_${t0}`;
+        pairCounts.set(pKey, (pairCounts.get(pKey) || 0) + 1);
+      }
+
+      // Pairwise H2H wins & per-team target score needed (2nd-highest among the OTHER 3 teams)
+      for (let i = 0; i < n; i++) {
+        let oc = 0;
+        for (let j = 0; j < n; j++) {
+          if (i === j) continue;
+          otherBuf[oc++] = trialImp[j];
+          if (trialImp[i] > trialImp[j]) h2hWins[i][j] += 1;
+          else if (trialImp[i] === trialImp[j]) h2hWins[i][j] += 0.5;
+        }
+        // Sort otherBuf descending to find the 2nd-highest among the other 3 (index spots - 1)
+        for (let a = 1; a < oc; a++) {
+          const v = otherBuf[a];
+          let b = a - 1;
+          while (b >= 0 && otherBuf[b] < v) {
+            otherBuf[b + 1] = otherBuf[b];
+            b--;
+          }
+          otherBuf[b + 1] = v;
+        }
+        targetToAdvanceSum[i] += otherBuf[spots - 1];
+      }
+    }
+
+    cutoffSamplesImp.sort();
+    secondPlaceSamplesImp.sort();
+    thirdPlaceSamplesImp.sort();
+
+    const cutMeanImp = cutoffSamplesImp.reduce((a, b) => a + b, 0) / numSims;
+    const cutSdImp = Math.sqrt(
+      cutoffSamplesImp.reduce((acc, v) => acc + (v - cutMeanImp) ** 2, 0) / numSims
+    );
+    const secondMeanImp = secondPlaceSamplesImp.reduce((a, b) => a + b, 0) / numSims;
+    const thirdMeanImp = thirdPlaceSamplesImp.reduce((a, b) => a + b, 0) / numSims;
+
+    const staticImpSorted = orderedRosters.map((r) => r.improvedTotalProj).sort((a, b) => b - a);
+    const staticSlpSorted = orderedRosters.map((r) => r.sleeperTotalProj).sort((a, b) => b - a);
+    const staticCutImp = 0.5 * ((staticImpSorted[spots - 1] || 0) + (staticImpSorted[spots] || 0));
+    const staticCutSlp = 0.5 * ((staticSlpSorted[spots - 1] || 0) + (staticSlpSorted[spots] || 0));
+
+    // Build 22-bin Cut Line Histogram
+    const minCut = cutoffSamplesImp[Math.floor(numSims * 0.005)];
+    const maxCut = cutoffSamplesImp[Math.floor(numSims * 0.995)];
+    const numBins = 22;
+    const binWidth = Math.max(0.25, (maxCut - minCut) / numBins);
+    const cutoffHistogram = [];
+    for (let b = 0; b < numBins; b++) {
+      cutoffHistogram.push({
+        binStart: Number((minCut + b * binWidth).toFixed(2)),
+        binEnd: Number((minCut + (b + 1) * binWidth).toFixed(2)),
+        binMid: Number((minCut + (b + 0.5) * binWidth).toFixed(2)),
+        count: 0,
+        density: 0
+      });
+    }
+    for (let s = 0; s < numSims; s++) {
+      const val = cutoffSamplesImp[s];
+      const bIdx = Math.min(numBins - 1, Math.max(0, Math.floor((val - minCut) / binWidth)));
+      cutoffHistogram[bIdx].count++;
+    }
+    for (const bin of cutoffHistogram) {
+      bin.density = Number((bin.count / numSims).toFixed(4));
+    }
+
+    const teams = orderedRosters.map((r, i) => {
+      const samples = teamSamplesImp[i];
+      samples.sort();
+      const meanSim = scoreSumImp[i] / numSims;
+      const sdSim = Math.sqrt(Math.max(0, scoreSqSumImp[i] / numSims - meanSim * meanSim));
+      const rawAdvImp = advanceImp[i] / numSims;
+      const rawAdvSlp = advanceSlp[i] / numSims;
+      const advProbImp = allTeamsDone ? rawAdvImp : Math.min(0.999, Math.max(0.001, rawAdvImp));
+      const advProbSlp = allTeamsDone ? rawAdvSlp : Math.min(0.999, Math.max(0.001, rawAdvSlp));
+
+      const h2hByRosterId = {};
+      for (let j = 0; j < n; j++) {
+        if (i === j) continue;
+        h2hByRosterId[orderedRosters[j].rosterId] = Number((h2hWins[i][j] / numSims).toFixed(4));
+      }
+
+      return {
+        rosterId: r.rosterId,
+        teamName: r.teamName,
+        ownerName: r.ownerName,
+        avatarUrl: r.avatarUrl,
+        record: `${r.wins}-${r.losses}${r.ties ? `-${r.ties}` : ''}`,
+        currentPts: r.currentPts,
+        sleeperTotalProj: r.sleeperTotalProj,
+        improvedTotalProj: r.improvedTotalProj,
+        projDeltaVsSleeper: r.projDeltaVsSleeper,
+        vsCutLine: Number((r.improvedTotalProj - cutMeanImp).toFixed(2)),
+        targetScoreToAdvance: Number((targetToAdvanceSum[i] / numSims).toFixed(2)),
+        playersCompleted: r.playersCompleted,
+        playersInProgress: r.playersInProgress,
+        playersYetToPlay: r.playersYetToPlay,
+        playersOnByeOrOut: r.playersOnByeOrOut,
+        pctComplete: r.pctComplete,
+        starters: r.starters,
+        bench: r.bench,
+        simMean: Number(meanSim.toFixed(2)),
+        simSd: Number(sdSim.toFixed(2)),
+        p10: Number(samples[Math.floor(numSims * 0.10)].toFixed(2)),
+        p25: Number(samples[Math.floor(numSims * 0.25)].toFixed(2)),
+        p50: Number(samples[Math.floor(numSims * 0.50)].toFixed(2)),
+        p75: Number(samples[Math.floor(numSims * 0.75)].toFixed(2)),
+        p90: Number(samples[Math.floor(numSims * 0.90)].toFixed(2)),
+        advanceProb: Number(advProbImp.toFixed(4)),
+        advanceProbSleeper: Number(advProbSlp.toFixed(4)),
+        elimProb: Number((1 - advProbImp).toFixed(4)),
+        finishProbs: Array.from(rankCounts[i], (c) => Number((c / numSims).toFixed(4))),
+        h2hByRosterId
+      };
+    });
+
+    // Sort leaderboard by improvedTotalProj descending (or currentPts if all done)
+    const leaderboard = [...teams]
+      .sort((a, b) => (allTeamsDone ? b.currentPts - a.currentPts : b.improvedTotalProj - a.improvedTotalProj) || b.advanceProb - a.advanceProb)
+      .map((t, idx) => ({ ...t, rank: idx + 1 }));
+
+    // Build sorted list of all 6 advancing pairs
+    const advancingPairs = [];
+    for (const [pKey, cnt] of pairCounts.entries()) {
+      const [iStr, jStr] = pKey.split('_');
+      const tA = teams[Number(iStr)];
+      const tB = teams[Number(jStr)];
+      advancingPairs.push({
+        rosterIds: [tA.rosterId, tB.rosterId],
+        teamA: tA.teamName,
+        teamB: tB.teamName,
+        prob: Number((cnt / numSims).toFixed(4))
+      });
+    }
+    advancingPairs.sort((a, b) => b.prob - a.prob);
+
+    return {
+      numSims,
+      topK: spots,
+      allTeamsDone,
+      cutLine: {
+        expectedCutImproved: Number(cutMeanImp.toFixed(2)),
+        expectedSecondPlace: Number(secondMeanImp.toFixed(2)),
+        expectedThirdPlace: Number(thirdMeanImp.toFixed(2)),
+        staticCutImproved: Number(staticCutImp.toFixed(2)),
+        staticCutSleeper: Number(staticCutSlp.toFixed(2)),
+        diffVsSleeper: Number((cutMeanImp - staticCutSlp).toFixed(2)),
+        sd: Number(cutSdImp.toFixed(2)),
+        p10: Number(cutoffSamplesImp[Math.floor(numSims * 0.10)].toFixed(2)),
+        p25: Number(cutoffSamplesImp[Math.floor(numSims * 0.25)].toFixed(2)),
+        p50: Number(cutoffSamplesImp[Math.floor(numSims * 0.50)].toFixed(2)),
+        p75: Number(cutoffSamplesImp[Math.floor(numSims * 0.75)].toFixed(2)),
+        p90: Number(cutoffSamplesImp[Math.floor(numSims * 0.90)].toFixed(2)),
+        histogram: cutoffHistogram
+      },
+      leaderboard,
+      advancingPairs
+    };
+  }
+
+  /**
    * SIMULATION-BASED MATCHUP & MEDIAN LINEUP OPTIMIZER
    *
    * Given a target `rosterId`:
@@ -5113,6 +5490,7 @@
     recomputeLeagueFromRosters,
     applyAutoSubForByeOrOut,
     runJointLeagueSimulation,
+    runPlayInSimulation,
     runSimulationLineupOptimizer,
     analyzeWaiverIdpUpgrades,
     computePairwisePlayerCorrelation,
