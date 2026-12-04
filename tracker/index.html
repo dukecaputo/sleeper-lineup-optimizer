@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FORTEBALL FANTASYCAST — Live Matchup & Median Tracker</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="./engine.js?v=20261108_lock_v1"></script>
+  <script src="./engine.js?v=20261203_livefix_v1"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Oswald:wght@600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap');
 
@@ -755,9 +755,10 @@
 
         let statusBadge = '';
         if (isLive) {
+          const clkStr = g.clock === 'HALF' ? 'HALF' : `Q${g.quarter} ${g.clock}`;
           statusBadge = `<span class="text-[11px] font-bold text-[#4ee468] flex items-center gap-1">
             <span class="w-1.5 h-1.5 rounded-full bg-[#4ee468] live-dot"></span>
-            Q${g.quarter} ${g.clock}
+            ${clkStr}
           </span>`;
         } else if (isPre) {
           statusBadge = `<span class="text-[11px] text-[#cbd5e1] font-semibold">${g.clock}</span>`;
@@ -998,7 +999,7 @@
           const bCount = (selB.starters || []).filter((p) => p && teamsInGame.has(p.team)).length;
           const isLive = g.status === 'in_game';
           const isPre = g.status === 'pre_game';
-          const statusStr = isLive ? `Q${g.quarter} ${g.clock}` : (isPre ? g.clock : 'FINAL');
+          const statusStr = isLive ? (g.clock === 'HALF' ? 'HALF' : `Q${g.quarter} ${g.clock}`) : (isPre ? g.clock : 'FINAL');
           return `
             <div class="fc-metal-card rounded-sm px-2.5 py-2 grid grid-cols-12 gap-2 items-center">
               <div class="col-span-4 font-extrabold text-xs text-white leading-tight space-y-0.5">
@@ -1057,8 +1058,9 @@
         gameTag = `<span class="text-[10px] sm:text-[11px] font-bold text-rose-400">BYE</span>`;
         mobileSubTag = `<span class="text-[10px] font-bold text-rose-400">${p.team} • BYE</span>`;
       } else if (isLive) {
-        gameTag = `<span class="text-[10px] sm:text-[11px] font-bold text-[#4ee468]">Q${p.quarter} ${p.clock} • ${p.gameScore}</span>`;
-        mobileSubTag = `<span class="text-[10px] font-bold text-[#4ee468] truncate">🟢 Q${p.quarter} ${p.clock} • ${p.gameScore}</span>`;
+        const liveClk = p.clock === 'HALF' ? 'HALF' : `Q${p.quarter} ${p.clock}`;
+        gameTag = `<span class="text-[10px] sm:text-[11px] font-bold text-[#4ee468]">${liveClk} • ${p.gameScore}</span>`;
+        mobileSubTag = `<span class="text-[10px] font-bold text-[#4ee468] truncate">🟢 ${liveClk} • ${p.gameScore}</span>`;
       } else if (isPre) {
         const oppLabel = p.opponent ? `${p.opponent}, ` : '';
         const shortClock = (p.clock || 'Sun 1:00').replace(' ET', '');
@@ -1584,9 +1586,14 @@
       }
     }
 
+    let isFetchingLive = false;
+    let lastLiveSyncMs = 0;
+
     async function fetchLiveState(force = false) {
+      if (isFetchingLive && !force) return;
+      isFetchingLive = true;
       try {
-        // Runs directly in the browser via CORS against Sleeper's live APIs!
+        // Runs directly in the browser via CORS against Sleeper's live APIs (edge + browser cache busted every poll!)
         const data = await window.SleeperTrackerEngine.getLeagueLiveState(
           activeLeagueId,
           selectedWeek,
@@ -1599,6 +1606,7 @@
         if (lastKnownNflWeek !== null && data.league.currentNflWeek !== lastKnownNflWeek && selectedWeek === lastKnownNflWeek) {
           selectedWeek = data.league.currentNflWeek;
           lastKnownNflWeek = data.league.currentNflWeek;
+          isFetchingLive = false;
           return fetchLiveState(true);
         }
 
@@ -1608,19 +1616,23 @@
         }
 
         currentState = data;
+        lastLiveSyncMs = Date.now();
         renderAll(data);
         countdownSec = 10;
       } catch (err) {
         console.error('Failed to fetch live state directly, trying /api/live fallback:', err);
         try {
           const wParam = selectedWeek ? `?week=${selectedWeek}` : '';
-          const res = await fetch(`/api/live${wParam}`);
+          const res = await fetch(`/api/live${wParam}`, { cache: 'no-store' });
           if (res.ok) {
             const data = await res.json();
             currentState = data;
+            lastLiveSyncMs = Date.now();
             renderAll(data);
           }
         } catch (_) {}
+      } finally {
+        isFetchingLive = false;
       }
     }
 
@@ -1636,7 +1648,19 @@
       if (elMob) elMob.textContent = `${countdownSec}s`;
     }, 1000);
 
-    fetchLiveState(false);
+    // Immediately pull fresh live scores when unlocking a phone or switching back to this tab
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastLiveSyncMs >= 5000) {
+        fetchLiveState(true);
+      }
+    });
+    window.addEventListener('focus', () => {
+      if (Date.now() - lastLiveSyncMs >= 8000) {
+        fetchLiveState(true);
+      }
+    });
+
+    fetchLiveState(true);
   </script>
 </body>
 </html>

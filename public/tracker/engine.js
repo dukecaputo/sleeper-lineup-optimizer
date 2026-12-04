@@ -35,8 +35,14 @@
       }
     }
 
+    const isLiveDomain =
+      url.includes('api.sleeper.app') ||
+      url.includes('api.sleeper.com') ||
+      url.includes('site.api.espn.com');
+    const shouldBustEdgeCache = ttlMs <= 15000 && isLiveDomain;
+
     let requestUrl = url;
-    if (ttlMs === 0 && method === 'GET' && (url.includes('api.sleeper.app') || url.includes('api.sleeper.com'))) {
+    if (shouldBustEdgeCache && method === 'GET') {
       const sep = url.includes('?') ? '&' : '?';
       requestUrl = `${url}${sep}_t=${now}`;
     }
@@ -46,7 +52,7 @@
       fetchOpts.headers = { ...options.headers };
     }
     if (body) fetchOpts.body = body;
-    if (ttlMs === 0 && typeof window !== 'undefined' && (url.includes('api.sleeper.app') || url.includes('api.sleeper.com'))) {
+    if (shouldBustEdgeCache && typeof window !== 'undefined') {
       fetchOpts.cache = 'no-store';
     }
 
@@ -725,8 +731,11 @@
       };
     }
 
-    const q = Number(meta.quarter_num || 1);
-    const qSecRem = parseClockSeconds(meta.time_remaining || '15:00');
+    const isHalftime =
+      String(meta.status || '').toLowerCase() === 'halftime' ||
+      String(meta.quarter || '').toUpperCase() === 'HALF';
+    const q = isHalftime ? 2 : Number(meta.quarter_num || 1);
+    const qSecRem = isHalftime ? 0 : parseClockSeconds(meta.time_remaining || '15:00');
     let totalSecRem = q <= 4 ? (4 - q) * 900 + qSecRem : Math.min(600, qSecRem);
 
     const linearRemFrac = Math.max(0, Math.min(1, totalSecRem / 3600));
@@ -761,7 +770,8 @@
       effectiveRemFrac: effectiveRem,
       elapsedFrac,
       quarter: q,
-      clock: meta.time_remaining || '0:00',
+      clock: isHalftime ? 'HALF' : (meta.time_remaining || '0:00'),
+      isHalftime,
       homeTeam,
       awayTeam,
       homeScore,
@@ -2300,7 +2310,7 @@
     }
 
     const sbUrl = `${ESPN_SCOREBOARD_URL}?seasontype=2&week=${Number(week)}`;
-    const sbTtl = forceRefresh ? 0 : 20000;
+    const sbTtl = forceRefresh ? 0 : 8000;
     const board = await fetchJson(sbUrl, {}, sbTtl).catch(() => null);
     if (!board || !Array.isArray(board.events)) {
       return { events: [], gamesFetched: 0, liveGamesCount: 0 };
@@ -2340,7 +2350,7 @@
           return { game: g, summary: completedEspnSummaryCache.get(g.eventId) };
         }
         const sumUrl = `https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=${g.eventId}`;
-        const summary = await fetchJson(sumUrl, {}, g.isFinal ? 3600000 : (forceRefresh ? 0 : 18000)).catch(() => null);
+        const summary = await fetchJson(sumUrl, {}, g.isFinal ? 3600000 : (forceRefresh ? 0 : 8000)).catch(() => null);
         if (g.isFinal && summary && (summary.drives?.previous?.length || summary.scoringPlays?.length)) {
           completedEspnSummaryCache.set(g.eventId, summary);
         }
@@ -4269,15 +4279,17 @@
 
   async function getLeagueLiveState(leagueId = DEFAULT_LEAGUE_ID, requestedWeek = null, forceRefresh = false, autoSubByeOut = false, marketWeight = 1.0, marketSource = 'consensus') {
     const startMs = Date.now();
-    const ttl = forceRefresh ? 0 : 8000;
+    // Keep live scores/stats/game-clocks fresh (<7.5s with CDN/browser cache-busting) while caching static metadata & props
+    const liveTtl = forceRefresh ? 0 : 7500;
+    const metaTtl = 120000;
 
     const [nflState, league, users, rosters, udByName, owsFeed, espnBoard] = await Promise.all([
-      fetchJson('https://api.sleeper.app/v1/state/nfl', {}, ttl),
-      fetchJson(`https://api.sleeper.app/v1/league/${leagueId}`, {}, ttl * 4),
-      fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/users`, {}, ttl * 2),
-      fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/rosters`, {}, ttl),
-      fetchUnderdogNflMap(forceRefresh ? 0 : 180000).catch(() => new Map()),
-      fetchJson(OWS_SPORTSBOOK_URL, {}, 120000).catch(() => null),
+      fetchJson('https://api.sleeper.app/v1/state/nfl', {}, liveTtl),
+      fetchJson(`https://api.sleeper.app/v1/league/${leagueId}`, {}, metaTtl),
+      fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/users`, {}, metaTtl),
+      fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/rosters`, {}, liveTtl),
+      fetchUnderdogNflMap(180000).catch(() => new Map()),
+      fetchJson(OWS_SPORTSBOOK_URL, {}, 180000).catch(() => null),
       fetchJson(ESPN_SCOREBOARD_URL, {}, 60000).catch(() => null)
     ]);
 
@@ -4291,14 +4303,14 @@
     });
 
     const [matchups, projections, stats, scoresResp] = await Promise.all([
-      fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/matchups/${activeWeek}`, {}, ttl),
-      fetchJson(`https://api.sleeper.com/projections/nfl/${season}/${activeWeek}?${canonicalPosQuery}`, {}, ttl * 4),
-      fetchJson(`https://api.sleeper.com/stats/nfl/${season}/${activeWeek}?${canonicalPosQuery}`, {}, ttl),
+      fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/matchups/${activeWeek}`, {}, liveTtl),
+      fetchJson(`https://api.sleeper.com/projections/nfl/${season}/${activeWeek}?${canonicalPosQuery}`, {}, metaTtl),
+      fetchJson(`https://api.sleeper.com/stats/nfl/${season}/${activeWeek}?${canonicalPosQuery}`, {}, liveTtl),
       fetchJson('https://api.sleeper.com/graphql', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: graphqlQuery
-      }, ttl)
+      }, liveTtl)
     ]);
 
     // Build external game odds & sportsbook player prop maps (when activeWeek matches current week)
@@ -4395,7 +4407,13 @@
       const udEntry = (isCurrentWeek && udByName) ? (udByName.get(normKey) || null) : null;
       const team = normalizeTeamCode(pEntry?.team || sEntry?.team || pInfo.team || 'FA');
       const gs = gameStatesByTeam[team] || null;
-      const modeled = modelPlayer(pidStr, actualPts, pEntry, sEntry, gs, scoringSettings, sbEntry, marketWeight, udEntry, marketSource);
+      // For in-game players during the live week, prefer Sleeper's 4-second live stats feed (exact scoring parity)
+      // over the slower 60-second matchups aggregation so live plays reflect immediately.
+      let liveActualPts = actualPts;
+      if (isCurrentWeek && gs && gs.status === 'in_game' && sEntry && sEntry.stats && Object.keys(sEntry.stats).length > 0) {
+        liveActualPts = Number(computeCustomPoints(sEntry.stats, scoringSettings).toFixed(2));
+      }
+      const modeled = modelPlayer(pidStr, liveActualPts, pEntry, sEntry, gs, scoringSettings, sbEntry, marketWeight, udEntry, marketSource);
       modeled.slot = slotName;
       return modeled;
     };
