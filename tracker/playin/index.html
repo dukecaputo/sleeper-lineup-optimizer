@@ -3,9 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <title>FORTEBALL PLAY-IN — 4-Way Playoff Tracker</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="../engine.js?v=20261206_wk13live_v1"></script>
+  <script src="../engine.js?v=20261206_iosfix_v2"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Oswald:wght@600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap');
 
@@ -266,6 +269,14 @@
   <div class="hidden sm:block bg-[#0e1012] border-b border-[#2a2e34] px-2.5 sm:px-5 py-1 overflow-x-auto no-scrollbar">
     <div id="nfl-ticker" class="max-w-[1600px] mx-auto flex items-center gap-2 min-w-max">
       <span class="text-xs text-slate-400">Syncing live NFL games &amp; play-in rosters from Sleeper...</span>
+    </div>
+  </div>
+
+  <!-- LIVE SYNC ERROR NOTICE (Hidden unless a fetch/render error occurs) -->
+  <div id="live-error-banner" class="hidden max-w-[1600px] w-full mx-auto px-2 sm:px-5 pt-1.5">
+    <div class="bg-[#3a1216] border border-rose-500/70 rounded px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] text-rose-200">
+      <span id="live-error-text">Live sync error</span>
+      <button onclick="fetchLiveState(true)" class="px-2 py-0.5 rounded bg-black/50 border border-rose-400/60 text-[10px] font-bold text-white shrink-0">Retry</button>
     </div>
   </div>
 
@@ -2568,7 +2579,7 @@
       try {
         // Discover current NFL week first on initial load so we default straight to the live NFL week
         if (lastKnownNflWeek === null) {
-          const nflState = await fetch(`https://api.sleeper.app/v1/state/nfl?_t=${Date.now()}`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+          const nflState = await fetch(`https://api.sleeper.app/v1/state/nfl?_t=${Date.now()}`).then((r) => r.json()).catch(() => null);
           if (nflState) lastKnownNflWeek = Number(nflState.display_week || nflState.week || 13);
         }
 
@@ -2600,6 +2611,8 @@
 
         currentState = data;
         lastLiveSyncMs = Date.now();
+        const errBanner = document.getElementById('live-error-banner');
+        if (errBanner) errBanner.classList.add('hidden');
         currentPlayInSim = window.SleeperTrackerEngine.runPlayInSimulation(data.rostersData, PLAYIN_ROSTER_IDS, 2, 10000);
         captureLiveStarterDeltas(currentState, currentPlayInSim);
         renderAll(currentState, currentPlayInSim);
@@ -2611,6 +2624,12 @@
         countdownSec = 10;
       } catch (err) {
         console.error('Failed to fetch play-in live state:', err);
+        const errBanner = document.getElementById('live-error-banner');
+        const errText = document.getElementById('live-error-text');
+        if (errBanner && errText) {
+          errText.textContent = `Live sync issue: ${err && err.message ? err.message : String(err)}`;
+          errBanner.classList.remove('hidden');
+        }
       } finally {
         isFetchingLive = false;
       }

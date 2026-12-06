@@ -52,9 +52,8 @@
       fetchOpts.headers = { ...options.headers };
     }
     if (body) fetchOpts.body = body;
-    if (shouldBustEdgeCache && typeof window !== 'undefined') {
-      fetchOpts.cache = 'no-store';
-    }
+    // Note: For GET requests, `&_t=<timestamp>` busts both browser HTTP cache and Cloudflare CDN
+    // without setting `cache: 'no-store'` (which can trigger CORS preflights in iOS WebKit / 403 on ESPN).
 
     const res = await fetch(requestUrl, fetchOpts);
     if (!res.ok) {
@@ -4432,7 +4431,9 @@
       const playersPoints = m.players_points || {};
 
       const starters = starterIds.map((pidStr, idx) => {
-        const actualPts = starterPts[idx] !== undefined ? starterPts[idx] : (playersPoints[pidStr] ?? 0);
+        const actualPts = playersPoints[pidStr] !== undefined
+          ? playersPoints[pidStr]
+          : (starterPts[idx] !== undefined ? starterPts[idx] : 0);
         return buildLeaguePlayer(pidStr, actualPts, starterSlots[idx] || 'FLEX');
       });
 
