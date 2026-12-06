@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FORTEBALL PLAY-IN — Week 14 4-Way Playoff Tracker</title>
+  <title>FORTEBALL PLAY-IN — 4-Way Playoff Tracker</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="../engine.js?v=20261203_livefix_v1"></script>
+  <script src="../engine.js?v=20261206_wk13live_v1"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Oswald:wght@600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap');
 
@@ -202,7 +202,7 @@
             FORTEBALL PLAY-IN
           </h1>
           <span id="season-badge" class="hidden md:inline-block px-2 py-0.5 text-[11px] font-bold rounded bg-[#073b12] text-[#ffe600] border border-[#e8c500]/50 font-mono-num shrink-0">
-            Week 14 • Top 2 of 4 Advance
+            4-Way Play-In • Top 2 of 4 Advance
           </span>
         </div>
       </div>
@@ -265,7 +265,7 @@
   <!-- LIVE NFL SCOREBOARD STRIP (Hidden on compact phones so 4-Way Standings are immediately visible) -->
   <div class="hidden sm:block bg-[#0e1012] border-b border-[#2a2e34] px-2.5 sm:px-5 py-1 overflow-x-auto no-scrollbar">
     <div id="nfl-ticker" class="max-w-[1600px] mx-auto flex items-center gap-2 min-w-max">
-      <span class="text-xs text-slate-400">Syncing Week 14 NFL games &amp; play-in rosters from Sleeper...</span>
+      <span class="text-xs text-slate-400">Syncing live NFL games &amp; play-in rosters from Sleeper...</span>
     </div>
   </div>
 
@@ -337,7 +337,7 @@
         <!-- Middle: Live Bubble Battle Commentary (#2 vs #3) -->
         <div id="banner-insight-col" class="hidden lg:block lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[#3a3f47] pb-2 lg:pb-0 lg:pr-3 pt-1.5 lg:pt-0">
           <div class="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-[#4ee468] mb-1">
-            <span>🏆 Week 14 Play-In Pulse (Top 2 of 4 Advance)</span>
+            <span id="banner-pulse-title">🏆 Play-In Pulse (Top 2 of 4 Advance)</span>
           </div>
           <p id="banner-insight-text" class="text-xs text-[#d1d5db] leading-relaxed">
             Running 10,000 correlated simulations across Joe, Chris, Tim, and Garrett...
@@ -593,8 +593,9 @@
 
     let currentState = null;
     let currentPlayInSim = null;
-    let selectedWeek = urlParams.get('week') ? Number(urlParams.get('week')) : 14;
+    let selectedWeek = urlParams.get('week') ? Number(urlParams.get('week')) : null; // null = auto-track live current NFL week!
     let lastKnownNflWeek = null;
+    let persistedFeedWeekLoaded = null;
     let previewAutoSubOverride = null; // null = auto (true if selectedWeek > currentNflWeek, false if live/past)
     let showSleeperComparison = true;
     let showBench = false;
@@ -839,6 +840,7 @@
       espnFeedEvents = [];
       espnFeedMeta = { weekLoaded: null, gamesFetched: 0, liveGamesCount: 0, lastFetchMs: 0 };
       livePollEvents = loadPersistedLiveEvents(selectedWeek);
+      persistedFeedWeekLoaded = selectedWeek;
       unreadFeedCount = 0;
       fetchLiveState(true);
     }
@@ -947,7 +949,7 @@
     function getEffectiveAutoSub() {
       if (previewAutoSubOverride !== null) return previewAutoSubOverride;
       // Only auto-fill BYE/OUT placeholders automatically when previewing a FUTURE week before kickoff
-      if (lastKnownNflWeek !== null && selectedWeek > lastKnownNflWeek) return true;
+      if (selectedWeek !== null && lastKnownNflWeek !== null && selectedWeek > lastKnownNflWeek) return true;
       return false;
     }
 
@@ -956,7 +958,7 @@
       if (!sel) return;
       const weeks = [];
       for (let w = 1; w <= 17; w++) {
-        const tag = w === 14 ? '★' : (w === currentNflWeek ? '•' : '');
+        const tag = w === currentNflWeek ? '•' : '';
         weeks.push(`<option value="${w}" class="bg-[#111316] text-white" ${w === activeWeek ? 'selected' : ''}>${w}${tag}</option>`);
       }
       sel.innerHTML = weeks.join('');
@@ -971,6 +973,7 @@
       espnFeedEvents = [];
       espnFeedMeta = { weekLoaded: null, gamesFetched: 0, liveGamesCount: 0, lastFetchMs: 0 };
       livePollEvents = loadPersistedLiveEvents(selectedWeek);
+      persistedFeedWeekLoaded = selectedWeek;
       unreadFeedCount = 0;
       feedShowLimit = 40;
       fetchLiveState(true);
@@ -1404,6 +1407,19 @@
 
       const liveScoreStr = p.currentPts === 0 && isPre ? '0.0' : p.currentPts.toFixed(1);
 
+      const injShort = (s) => {
+        if (!s) return '';
+        const up = String(s).toUpperCase();
+        if (up === 'QUESTIONABLE') return 'Q';
+        if (up === 'DOUBTFUL') return 'D';
+        if (up === 'OUT') return 'O';
+        if (up === 'SUS' || up === 'SUSPENDED') return 'SUS';
+        return up.slice(0, 3);
+      };
+      const injBadge = p.injuryStatus
+        ? `<span class="px-1 rounded-xs bg-[#d91b1b]/25 border border-[#ff4d4d]/50 text-[8.5px] font-black text-[#ff6b6b] shrink-0" title="${p.injuryStatus}">${injShort(p.injuryStatus)}</span>`
+        : '';
+
       return `
         <div class="fc-player-row min-h-[42px] flex items-stretch" style="border-left: 2.5px solid ${isLive ? '#4ee468' : m.color}99;">
           ${showDesktopMugshot ? `
@@ -1418,7 +1434,7 @@
             <div class="flex items-baseline justify-between gap-1 leading-tight">
               <div class="flex items-center gap-1 min-w-0 truncate">
                 <span class="font-bold text-[11.5px] sm:text-xs text-[#f1f5f9] truncate">${showDesktopMugshot ? p.fullName : (p.shortName || p.fullName)}</span>
-                ${p.injuryStatus ? `<span class="text-[9px] font-extrabold text-[#ff4d4d] shrink-0">${p.injuryStatus}</span>` : ''}
+                ${injBadge}
                 ${badges.join('')}
               </div>
               <span class="font-mono-num font-extrabold text-[12.5px] sm:text-sm shrink-0 ${
@@ -2498,6 +2514,8 @@
       if (!data || !sim) return;
       const badgeEl = document.getElementById('season-badge');
       if (badgeEl) badgeEl.textContent = `Week ${data.league.week} • Top 2 of 4 Advance`;
+      const pulseEl = document.getElementById('banner-pulse-title');
+      if (pulseEl) pulseEl.textContent = `🏆 Week ${data.league.week} Play-In Pulse (Top 2 of 4 Advance)`;
 
       populateWeekDropdown(data.league.currentNflWeek, data.league.week);
 
@@ -2548,7 +2566,7 @@
       if (isFetchingLive && !force) return;
       isFetchingLive = true;
       try {
-        // Discover current NFL week first on initial load so we know whether Week 14 is still a future preview week
+        // Discover current NFL week first on initial load so we default straight to the live NFL week
         if (lastKnownNflWeek === null) {
           const nflState = await fetch(`https://api.sleeper.app/v1/state/nfl?_t=${Date.now()}`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
           if (nflState) lastKnownNflWeek = Number(nflState.display_week || nflState.week || 13);
@@ -2563,7 +2581,23 @@
           1.0
         );
 
+        // Auto-rollover if the user had the live week open and Sleeper advanced to the next week
+        if (lastKnownNflWeek !== null && data.league.currentNflWeek !== lastKnownNflWeek && selectedWeek === lastKnownNflWeek) {
+          selectedWeek = data.league.currentNflWeek;
+          lastKnownNflWeek = data.league.currentNflWeek;
+          isFetchingLive = false;
+          return fetchLiveState(true);
+        }
+
         lastKnownNflWeek = data.league.currentNflWeek;
+        if (selectedWeek === null) {
+          selectedWeek = data.league.week;
+        }
+        if (persistedFeedWeekLoaded !== data.league.week) {
+          livePollEvents = loadPersistedLiveEvents(data.league.week);
+          persistedFeedWeekLoaded = data.league.week;
+        }
+
         currentState = data;
         lastLiveSyncMs = Date.now();
         currentPlayInSim = window.SleeperTrackerEngine.runPlayInSimulation(data.rostersData, PLAYIN_ROSTER_IDS, 2, 10000);
@@ -2604,7 +2638,10 @@
       }
     });
 
-    livePollEvents = loadPersistedLiveEvents(selectedWeek);
+    if (selectedWeek !== null) {
+      livePollEvents = loadPersistedLiveEvents(selectedWeek);
+      persistedFeedWeekLoaded = selectedWeek;
+    }
     switchTab(activeTab);
     fetchLiveState(true);
   </script>
