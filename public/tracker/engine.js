@@ -6146,10 +6146,596 @@
     };
   }
 
+  /**
+   * For future playoff legs (e.g., Week 15/16/17 before managers set lineups),
+   * auto-fill empty/BYE/OUT slots — or build the optimal 14-man lineup from the team's own roster
+   * when Sleeper has 0 starters populated for that future week.
+   */
+  function prepareFutureLegRoster(rosterObj, starterSlots) {
+    if (!rosterObj) return null;
+    const slots = starterSlots || [];
+    const curStarters = rosterObj.starters || [];
+    const curBench = rosterObj.bench || [];
+
+    const isUnusable = (p) =>
+      !p ||
+      !p.playerId ||
+      String(p.playerId) === '0' ||
+      p.gameStatus === 'bye' ||
+      ['Out', 'IR', 'PUP', 'NFI', 'Sus', 'COV'].includes(p.injuryStatus);
+
+    const validCount = curStarters.filter((p) => !isUnusable(p)).length;
+    let finalStarters = curStarters.map((p) => (p ? { ...p } : null));
+    let finalBench = curBench.map((p) => ({ ...p }));
+    let isAutoProjectedLineup = false;
+
+    if (validCount < Math.max(8, slots.length - 3)) {
+      // Unset future week lineup (e.g. 0 starters in Week 15/16/17): solve optimal legal lineup from own roster
+      const poolMap = new Map();
+      for (const p of [...curStarters, ...curBench]) {
+        if (!p || !p.playerId || String(p.playerId) === '0') continue;
+        if (!poolMap.has(String(p.playerId))) poolMap.set(String(p.playerId), { ...p });
+      }
+      const pool = Array.from(poolMap.values()).sort((a, b) => (b.improvedProj || 0) - (a.improvedProj || 0));
+      const used = new Set();
+      const assigned = new Array(slots.length).fill(null);
+
+      // Fill strict single-position slots before multi-position FLEX / SUPER_FLEX / IDP_FLEX slots
+      const slotPriority = slots
+        .map((s, idx) => ({
+          slot: s,
+          idx,
+          prio: ['QB', 'TE', 'DL', 'DB', 'LB', 'RB', 'WR'].includes(s) ? 0 : (s === 'FLEX' || s === 'IDP_FLEX' ? 1 : 2)
+        }))
+        .sort((a, b) => a.prio - b.prio || a.idx - b.idx);
+
+      for (const { slot, idx } of slotPriority) {
+        const best = pool.find((p) => !used.has(String(p.playerId)) && !isUnusable(p) && isEligibleForSlot(p, slot));
+        if (best) {
+          used.add(String(best.playerId));
+          assigned[idx] = { ...best, slot, autoSubFor: 'Auto-Projected Future Leg' };
+        } else {
+          assigned[idx] = curStarters[idx]
+            ? { ...curStarters[idx], slot }
+            : {
+                playerId: '0',
+                fullName: 'Empty Slot',
+                shortName: 'Empty',
+                position: slot,
+                canonicalPos: slot,
+                team: 'FA',
+                opponent: '',
+                gameStatus: 'bye',
+                slot,
+                currentPts: 0,
+                improvedProj: 0,
+                sleeperProj: 0,
+                remMeanImproved: 0,
+                remMeanSleeper: 0,
+                remSdImproved: 0,
+                remSdSleeper: 0,
+                skewness: 0
+              };
+        }
+      }
+      finalStarters = assigned;
+      finalBench = pool.filter((p) => !used.has(String(p.playerId))).map((p) => ({ ...p, slot: 'BN' }));
+      isAutoProjectedLineup = true;
+    } else if (validCount < slots.length) {
+      // Mostly set future lineup with 1-3 empty/BYE/OUT slots: auto-sub those specific slots from bench
+      const usedBench = new Set();
+      for (let i = 0; i < slots.length; i++) {
+        if (!isUnusable(finalStarters[i])) continue;
+        const slot = slots[i];
+        const sub = finalBench
+          .filter((b) => !usedBench.has(String(b.playerId)) && !isUnusable(b) && isEligibleForSlot(b, slot))
+          .sort((a, b) => (b.improvedProj || 0) - (a.improvedProj || 0))[0];
+        if (sub) {
+          usedBench.add(String(sub.playerId));
+          const old = finalStarters[i];
+          finalStarters[i] = { ...sub, slot, autoSubFor: old && old.playerId !== '0' ? `Auto-Sub for ${old.shortName}` : 'Auto-Filled Empty Slot' };
+          if (old && old.playerId !== '0') finalBench.push({ ...old, slot: 'BN', autoSubFor: null });
+          isAutoProjectedLineup = true;
+        }
+      }
+      finalBench = finalBench.filter((b) => !usedBench.has(String(b.playerId))).sort((a, b) => (b.improvedProj || 0) - (a.improvedProj || 0));
+    }
+
+    const currentPts = Number(finalStarters.reduce((s, p) => s + (p?.currentPts || 0), 0).toFixed(2));
+    const improvedTotalProj = Number(finalStarters.reduce((s, p) => s + (p?.improvedProj || 0), 0).toFixed(2));
+    const sleeperTotalProj = Number(finalStarters.reduce((s, p) => s + (p?.sleeperProj || 0), 0).toFixed(2));
+    const playersInProgress = finalStarters.filter((p) => p && p.gameStatus === 'in_game').length;
+    const playersYetToPlay = finalStarters.filter((p) => p && p.gameStatus === 'pre_game').length;
+    const playersComplete = finalStarters.filter((p) => p && p.gameStatus === 'complete').length;
+    const playersOnByeOrOut = finalStarters.filter((p) => isUnusable(p)).length;
+
+    return {
+      ...rosterObj,
+      starters: finalStarters,
+      bench: finalBench,
+      currentPts,
+      improvedTotalProj,
+      sleeperTotalProj,
+      playersInProgress,
+      playersYetToPlay,
+      playersComplete,
+      playersOnByeOrOut,
+      isAutoProjectedLineup
+    };
+  }
+
+  /**
+   * 10,000-Trial Correlated Block-Cholesky Monte Carlo Simulator for a 2-Week Cumulative
+   * Head-to-Head Playoff Series (Weeks 14+15 Semifinals or Weeks 16+17 Championship/3rd Place).
+   * Pure 2-Week H2H — NO league medians.
+   */
+  function simulateTwoWeekH2HSeries(teamA_w1, teamB_w1, teamA_w2, teamB_w2, numSims = 10000, seed = 20261415) {
+    const rng = new FastRNG(seed);
+
+    const compileLegBlocks = (rA, rB) => {
+      const playersById = new Map();
+      const gameBuckets = new Map();
+      for (const r of [rA, rB]) {
+        for (const p of (r?.starters || [])) {
+          if (p && p.playerId !== '0' && (p.remMeanImproved > 0.001 || p.remSdImproved > 0.001)) {
+            if (!playersById.has(p.playerId)) {
+              playersById.set(p.playerId, p);
+              const gKey = p.gameId || `solo_${p.playerId}`;
+              if (!gameBuckets.has(gKey)) gameBuckets.set(gKey, []);
+              gameBuckets.get(gKey).push(p);
+            }
+          }
+        }
+      }
+      const gameBlocks = [];
+      const playerSlot = new Map();
+      let totalActive = 0;
+      for (const [, bucket] of gameBuckets.entries()) {
+        const m = bucket.length;
+        const corr = Array.from({ length: m }, () => new Float64Array(m));
+        for (let i = 0; i < m; i++) {
+          corr[i][i] = 1.0;
+          for (let j = i + 1; j < m; j++) {
+            const c = computePairwisePlayerCorrelation(bucket[i], bucket[j]);
+            corr[i][j] = c;
+            corr[j][i] = c;
+          }
+        }
+        const L = computeCholeskyFactor(corr);
+        const globalIndices = new Int32Array(m);
+        for (let i = 0; i < m; i++) {
+          const gIdx = totalActive++;
+          globalIndices[i] = gIdx;
+          playerSlot.set(bucket[i].playerId, gIdx);
+        }
+        gameBlocks.push({ m, L, players: bucket, globalIndices });
+      }
+      const idxA = [];
+      const idxB = [];
+      for (const p of (rA?.starters || [])) {
+        if (p && playerSlot.has(p.playerId)) idxA.push(playerSlot.get(p.playerId));
+      }
+      for (const p of (rB?.starters || [])) {
+        if (p && playerSlot.has(p.playerId)) idxB.push(playerSlot.get(p.playerId));
+      }
+      return {
+        gameBlocks,
+        totalActive,
+        curA: rA?.currentPts || 0,
+        curB: rB?.currentPts || 0,
+        idxA: new Int32Array(idxA),
+        idxB: new Int32Array(idxB)
+      };
+    };
+
+    const leg1 = compileLegBlocks(teamA_w1, teamB_w1);
+    const leg2 = compileLegBlocks(teamA_w2, teamB_w2);
+    const allComplete = leg1.totalActive === 0 && leg2.totalActive === 0;
+
+    const maxBlockSize = Math.max(
+      1,
+      ...leg1.gameBlocks.map((b) => b.m),
+      ...leg2.gameBlocks.map((b) => b.m)
+    );
+    const zScratch = new Float64Array(maxBlockSize);
+    const remImp1 = new Float64Array(leg1.totalActive);
+    const remSlp1 = new Float64Array(leg1.totalActive);
+    const remImp2 = new Float64Array(leg2.totalActive);
+    const remSlp2 = new Float64Array(leg2.totalActive);
+
+    const drawLeg = (leg, outImp, outSlp) => {
+      for (let b = 0; b < leg.gameBlocks.length; b++) {
+        const blk = leg.gameBlocks[b];
+        const m = blk.m;
+        const L = blk.L;
+        for (let i = 0; i < m; i++) zScratch[i] = rng.nextGaussian();
+        for (let i = 0; i < m; i++) {
+          let x = 0;
+          const row = L[i];
+          for (let j = 0; j <= i; j++) x += row[j] * zScratch[j];
+          const p = blk.players[i];
+          const gIdx = blk.globalIndices[i];
+          outImp[gIdx] = Math.max(0, sampleSkewedRemaining(x, p.remMeanImproved, p.remSdImproved, p.skewness));
+          outSlp[gIdx] = Math.max(0, sampleSkewedRemaining(x, p.remMeanSleeper, p.remSdSleeper, p.skewness * 0.85));
+        }
+      }
+    };
+
+    let winsImpA = 0;
+    let winsSlpA = 0;
+    const samplesA = new Float64Array(numSims);
+    const samplesB = new Float64Array(numSims);
+    const margins = new Float64Array(numSims);
+
+    for (let s = 0; s < numSims; s++) {
+      if (leg1.totalActive > 0) drawLeg(leg1, remImp1, remSlp1);
+      if (leg2.totalActive > 0) drawLeg(leg2, remImp2, remSlp2);
+
+      let impA = leg1.curA + leg2.curA;
+      let slpA = leg1.curA + leg2.curA;
+      let impB = leg1.curB + leg2.curB;
+      let slpB = leg1.curB + leg2.curB;
+
+      for (let k = 0; k < leg1.idxA.length; k++) { impA += remImp1[leg1.idxA[k]]; slpA += remSlp1[leg1.idxA[k]]; }
+      for (let k = 0; k < leg2.idxA.length; k++) { impA += remImp2[leg2.idxA[k]]; slpA += remSlp2[leg2.idxA[k]]; }
+      for (let k = 0; k < leg1.idxB.length; k++) { impB += remImp1[leg1.idxB[k]]; slpB += remSlp1[leg1.idxB[k]]; }
+      for (let k = 0; k < leg2.idxB.length; k++) { impB += remImp2[leg2.idxB[k]]; slpB += remSlp2[leg2.idxB[k]]; }
+
+      samplesA[s] = impA;
+      samplesB[s] = impB;
+      margins[s] = impA - impB;
+
+      if (impA > impB) winsImpA += 1;
+      else if (impA === impB) winsImpA += 0.5;
+
+      if (slpA > slpB) winsSlpA += 1;
+      else if (slpA === slpB) winsSlpA += 0.5;
+    }
+
+    samplesA.sort();
+    samplesB.sort();
+    margins.sort();
+
+    const pct = (arr, q) => Number(arr[Math.min(arr.length - 1, Math.max(0, Math.floor(arr.length * q)))].toFixed(2));
+    const calcSd = (arr) => {
+      let mean = 0;
+      for (let i = 0; i < arr.length; i++) mean += arr[i];
+      mean /= arr.length;
+      let v = 0;
+      for (let i = 0; i < arr.length; i++) v += (arr[i] - mean) ** 2;
+      return Number(Math.sqrt(v / arr.length).toFixed(2));
+    };
+
+    const winProbA = Number((winsImpA / numSims).toFixed(4));
+    const winProbB = Number((1 - winProbA).toFixed(4));
+    const sleeperWinProbA = Number((winsSlpA / numSims).toFixed(4));
+    const sleeperWinProbB = Number((1 - sleeperWinProbA).toFixed(4));
+
+    const seriesLiveA = Number(((teamA_w1?.currentPts || 0) + (teamA_w2?.currentPts || 0)).toFixed(2));
+    const seriesLiveB = Number(((teamB_w1?.currentPts || 0) + (teamB_w2?.currentPts || 0)).toFixed(2));
+    const seriesProjImpA = Number(((teamA_w1?.improvedTotalProj || 0) + (teamA_w2?.improvedTotalProj || 0)).toFixed(2));
+    const seriesProjImpB = Number(((teamB_w1?.improvedTotalProj || 0) + (teamB_w2?.improvedTotalProj || 0)).toFixed(2));
+    const seriesProjSlpA = Number(((teamA_w1?.sleeperTotalProj || 0) + (teamA_w2?.sleeperTotalProj || 0)).toFixed(2));
+    const seriesProjSlpB = Number(((teamB_w1?.sleeperTotalProj || 0) + (teamB_w2?.sleeperTotalProj || 0)).toFixed(2));
+
+    // Build 16-bin Margin Histogram (Team A - Team B)
+    const minM = Math.min(-10, pct(margins, 0.01));
+    const maxM = Math.max(10, pct(margins, 0.99));
+    const numBins = 16;
+    const binW = Math.max(1.0, (maxM - minM) / numBins);
+    const histogram = Array.from({ length: numBins }, (_, b) => ({
+      binStart: Number((minM + b * binW).toFixed(1)),
+      binEnd: Number((minM + (b + 1) * binW).toFixed(1)),
+      binMid: Number((minM + (b + 0.5) * binW).toFixed(1)),
+      count: 0,
+      density: 0
+    }));
+    for (let s = 0; s < numSims; s++) {
+      const idx = Math.min(numBins - 1, Math.max(0, Math.floor((margins[s] - minM) / binW)));
+      histogram[idx].count++;
+    }
+    for (const h of histogram) h.density = Number((h.count / numSims).toFixed(4));
+
+    const packTeam = (r1, r2, liveTot, projImp, projSlp, winP, slpWinP, arr) => ({
+      rosterId: r1?.rosterId ?? r2?.rosterId,
+      teamName: r1?.teamName || r2?.teamName || 'TBD',
+      ownerName: r1?.ownerName || r2?.ownerName || '',
+      avatarUrl: r1?.avatarUrl || r2?.avatarUrl || null,
+      wins: r1?.wins ?? r2?.wins ?? 0,
+      losses: r1?.losses ?? r2?.losses ?? 0,
+      seriesLivePts: liveTot,
+      seriesProjImp: projImp,
+      seriesProjSlp: projSlp,
+      seriesWinProb: winP,
+      seriesSleeperWinProb: slpWinP,
+      seriesP10: pct(arr, 0.10),
+      seriesP50: pct(arr, 0.50),
+      seriesP90: pct(arr, 0.90),
+      seriesSd: calcSd(arr),
+      playersInProgress: (r1?.playersInProgress || 0) + (r2?.playersInProgress || 0),
+      playersYetToPlay: (r1?.playersYetToPlay || 0) + (r2?.playersYetToPlay || 0),
+      playersComplete: (r1?.playersComplete || 0) + (r2?.playersComplete || 0),
+      leg1: r1,
+      leg2: r2
+    });
+
+    return {
+      numSims,
+      allComplete,
+      teamA: packTeam(teamA_w1, teamA_w2, seriesLiveA, seriesProjImpA, seriesProjSlpA, winProbA, sleeperWinProbA, samplesA),
+      teamB: packTeam(teamB_w1, teamB_w2, seriesLiveB, seriesProjImpB, seriesProjSlpB, winProbB, sleeperWinProbB, samplesB),
+      margin: {
+        liveDiff: Number((seriesLiveA - seriesLiveB).toFixed(2)),
+        projDiffImp: Number((seriesProjImpA - seriesProjImpB).toFixed(2)),
+        projDiffSlp: Number((seriesProjSlpA - seriesProjSlpB).toFixed(2)),
+        p10: pct(margins, 0.10),
+        p50: pct(margins, 0.50),
+        p90: pct(margins, 0.90),
+        histogram
+      }
+    };
+  }
+
+  /**
+   * 2-WEEK CUMULATIVE HEAD-TO-HEAD PLAYOFF TRACKER ENGINE (NO MEDIANS)
+   * Combines Weeks 14 + 15 (Semifinals) and Weeks 16 + 17 (Championship & 3rd Place)
+   * using live Sleeper brackets, real-time active-week data, and future-week optimal lineups.
+   */
+  async function getPlayoffTwoWeekState(leagueId = DEFAULT_LEAGUE_ID, requestedRound = null, forceRefresh = false, marketWeight = 1.0, existingLiveState = null, autoFillUnsetLive = false) {
+    const startMs = Date.now();
+    const bracketTtl = forceRefresh ? 0 : 60000;
+
+    // Determine current NFL week from existing live state or Sleeper state
+    let currentNflWeek = existingLiveState?.league?.currentNflWeek || null;
+    if (!currentNflWeek) {
+      const nflState = await fetchJson('https://api.sleeper.app/v1/state/nfl', {}, 15000).catch(() => null);
+      currentNflWeek = Number(nflState?.display_week || nflState?.week || 14);
+    }
+
+    const activeRound = requestedRound ? Number(requestedRound) : (currentNflWeek >= 16 ? 2 : 1);
+    const week1 = activeRound === 1 ? 14 : 16;
+    const week2 = activeRound === 1 ? 15 : 17;
+
+    const loadWeek = async (w) => {
+      if (existingLiveState && existingLiveState.league && Number(existingLiveState.league.week) === Number(w)) {
+        return existingLiveState;
+      }
+      return getLeagueLiveState(leagueId, w, forceRefresh && w === currentNflWeek, false, marketWeight);
+    };
+
+    const [winnersBracket, losersBracket, stateW1, stateW2] = await Promise.all([
+      fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/winners_bracket`, {}, bracketTtl).catch(() => []),
+      fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/losers_bracket`, {}, bracketTtl).catch(() => []),
+      loadWeek(week1),
+      loadWeek(week2)
+    ]);
+
+    currentNflWeek = stateW1?.league?.currentNflWeek || currentNflWeek;
+    const starterSlots = stateW1?.league?.starterSlots || stateW2?.league?.starterSlots || [];
+
+    const buildRosterMapForLeg = (weekState, wNum) => {
+      const map = new Map();
+      const isFuture = wNum > currentNflWeek;
+      const shouldAutoFill = isFuture || (autoFillUnsetLive && wNum === currentNflWeek);
+      for (const r of (weekState?.rostersData || [])) {
+        map.set(Number(r.rosterId), shouldAutoFill ? prepareFutureLegRoster(r, starterSlots) : r);
+      }
+      return map;
+    };
+
+    const rMapW1 = buildRosterMapForLeg(stateW1, week1);
+    const rMapW2 = buildRosterMapForLeg(stateW2, week2);
+
+    const leg1Status = week1 < currentNflWeek ? 'complete' : (week1 === currentNflWeek ? 'live' : 'upcoming');
+    const leg2Status = week2 < currentNflWeek ? 'complete' : (week2 === currentNflWeek ? 'live' : 'upcoming');
+
+    // Compute playoff seeds directly from the official Winners Bracket (1v4, 2v3), falling back to standings
+    const standingsSorted = [...(stateW1?.rostersData || [])].sort(
+      (a, b) => (b.wins - a.wins) || (b.fptsSeason - a.fptsSeason)
+    );
+    const seedByRosterId = new Map();
+    standingsSorted.forEach((r, idx) => seedByRosterId.set(Number(r.rosterId), idx + 1));
+    const wbSemisForSeeds = (winnersBracket || []).filter((e) => Number(e.r) === 1 && e.t1 && e.t2).sort((a, b) => a.m - b.m);
+    if (wbSemisForSeeds.length >= 2) {
+      seedByRosterId.set(Number(wbSemisForSeeds[0].t1), 1);
+      seedByRosterId.set(Number(wbSemisForSeeds[0].t2), 4);
+      seedByRosterId.set(Number(wbSemisForSeeds[1].t1), 2);
+      seedByRosterId.set(Number(wbSemisForSeeds[1].t2), 3);
+    }
+
+    const buildSeriesForMatch = (entry, bracketType, idxLabel) => {
+      const idA = entry.t1 ? Number(entry.t1) : null;
+      const idB = entry.t2 ? Number(entry.t2) : null;
+      if (!idA || !idB) return null;
+      const rA1 = rMapW1.get(idA);
+      const rB1 = rMapW1.get(idB);
+      const rA2 = rMapW2.get(idA);
+      const rB2 = rMapW2.get(idB);
+      if (!rA1 || !rB1 || !rA2 || !rB2) return null;
+
+      const sim = simulateTwoWeekH2HSeries(rA1, rB1, rA2, rB2, 10000, 20260000 + week1 * 100 + entry.m);
+      sim.teamA.seed = seedByRosterId.get(idA) || null;
+      sim.teamB.seed = seedByRosterId.get(idB) || null;
+      return {
+        seriesId: `${bracketType}_r${activeRound}_m${entry.m}`,
+        bracketType,
+        round: activeRound,
+        matchNum: entry.m,
+        place: entry.p || null,
+        label: idxLabel,
+        week1,
+        week2,
+        leg1Status,
+        leg2Status,
+        winnerRosterId: entry.w ? Number(entry.w) : null,
+        ...sim
+      };
+    };
+
+    const roundLabel = (entry, bracketType) => {
+      if (bracketType === 'winners') {
+        if (activeRound === 1) return `Semifinal ${entry.m}`;
+        if (entry.p === 1) return 'Championship Final';
+        if (entry.p === 3) return '3rd Place Match';
+        return `Playoff Match ${entry.m}`;
+      }
+      if (activeRound === 1) return `Consolation Semi ${entry.m}`;
+      if (entry.p === 1) return 'Toilet Bowl Final';
+      return `Consolation Match ${entry.m}`;
+    };
+
+    const wbRound = (winnersBracket || []).filter((e) => Number(e.r) === activeRound);
+    const lbRound = (losersBracket || []).filter((e) => Number(e.r) === activeRound);
+
+    const winnersSeries = wbRound
+      .map((e) => buildSeriesForMatch(e, 'winners', roundLabel(e, 'winners')))
+      .filter(Boolean);
+    const losersSeries = lbRound
+      .map((e) => buildSeriesForMatch(e, 'losers', roundLabel(e, 'losers')))
+      .filter(Boolean);
+
+    // Compute exact 4-Team Championship Odds & Possible Finals Matchups (using actual Week 16 + Week 17 projections!)
+    let championshipOdds = [];
+    let possibleFinalsMatchups = [];
+    let finalsProjectedPreviewSeries = [];
+
+    const sfEntries = (winnersBracket || []).filter((e) => Number(e.r) === 1 && e.t1 && e.t2);
+    if (sfEntries.length === 2) {
+      // Load Weeks 16 & 17 if we're currently in Round 1, or reuse stateW1/stateW2 if we're already in Round 2!
+      const [s16, s17] = activeRound === 2
+        ? [stateW1, stateW2]
+        : await Promise.all([loadWeek(16), loadWeek(17)]);
+      const rMap16 = buildRosterMapForLeg(s16, 16);
+      const rMap17 = buildRosterMapForLeg(s17, 17);
+
+      // Get Round 1 (Semis) win probs — either live from `winnersSeries` (if Round 1), locked winners, or simulated from Wks 14-15 if previewing Round 2 early
+      let sf1, sf2;
+      if (activeRound === 1 && winnersSeries.length === 2) {
+        sf1 = winnersSeries[0];
+        sf2 = winnersSeries[1];
+      } else {
+        const needsR1Sim = sfEntries.some((e) => !e.w);
+        let rMap14 = null, rMap15 = null;
+        if (needsR1Sim) {
+          const [s14, s15] = await Promise.all([loadWeek(14), loadWeek(15)]);
+          rMap14 = buildRosterMapForLeg(s14, 14);
+          rMap15 = buildRosterMapForLeg(s15, 15);
+        }
+        const makeSemi = (e) => {
+          const idA = Number(e.t1);
+          const idB = Number(e.t2);
+          if (e.w) {
+            const pA = Number(e.w) === idA ? 1 : 0;
+            return {
+              teamA: { ...(rMap16.get(idA) || { rosterId: idA }), rosterId: idA, seed: seedByRosterId.get(idA), seriesWinProb: pA, seriesLivePts: 0, seriesProjImp: 0 },
+              teamB: { ...(rMap16.get(idB) || { rosterId: idB }), rosterId: idB, seed: seedByRosterId.get(idB), seriesWinProb: 1 - pA, seriesLivePts: 0, seriesProjImp: 0 }
+            };
+          }
+          if (rMap14 && rMap15 && rMap14.get(idA) && rMap14.get(idB) && rMap15.get(idA) && rMap15.get(idB)) {
+            return simulateTwoWeekH2HSeries(rMap14.get(idA), rMap14.get(idB), rMap15.get(idA), rMap15.get(idB), 5000, 20261415 + e.m);
+          }
+          return {
+            teamA: { ...(rMap16.get(idA) || { rosterId: idA }), rosterId: idA, seed: seedByRosterId.get(idA), seriesWinProb: 0.5, seriesLivePts: 0, seriesProjImp: 0 },
+            teamB: { ...(rMap16.get(idB) || { rosterId: idB }), rosterId: idB, seed: seedByRosterId.get(idB), seriesWinProb: 0.5, seriesLivePts: 0, seriesProjImp: 0 }
+          };
+        };
+        sf1 = makeSemi(sfEntries[0]);
+        sf2 = makeSemi(sfEntries[1]);
+      }
+
+      const sf1Teams = [sf1.teamA, sf1.teamB];
+      const sf2Teams = [sf2.teamA, sf2.teamB];
+      const titleProbById = new Map();
+      for (const t of [...sf1Teams, ...sf2Teams]) titleProbById.set(t.rosterId, 0);
+
+      for (const tA of sf1Teams) {
+        for (const tB of sf2Teams) {
+          const rA16 = rMap16.get(tA.rosterId);
+          const rB16 = rMap16.get(tB.rosterId);
+          const rA17 = rMap17.get(tA.rosterId);
+          const rB17 = rMap17.get(tB.rosterId);
+          if (!rA16 || !rB16 || !rA17 || !rB17) continue;
+
+          const finSim = simulateTwoWeekH2HSeries(rA16, rB16, rA17, rB17, 6000, 20261617 + tA.rosterId * 31 + tB.rosterId);
+          finSim.teamA.seed = seedByRosterId.get(tA.rosterId) || null;
+          finSim.teamB.seed = seedByRosterId.get(tB.rosterId) || null;
+          const matchupProb = Number((tA.seriesWinProb * tB.seriesWinProb).toFixed(4));
+
+          titleProbById.set(tA.rosterId, titleProbById.get(tA.rosterId) + matchupProb * finSim.teamA.seriesWinProb);
+          titleProbById.set(tB.rosterId, titleProbById.get(tB.rosterId) + matchupProb * finSim.teamB.seriesWinProb);
+
+          possibleFinalsMatchups.push({
+            seriesId: `preview_fin_${tA.rosterId}_vs_${tB.rosterId}`,
+            bracketType: 'winners',
+            round: 2,
+            place: 1,
+            isProjectedPreview: true,
+            matchupProb,
+            label: `Projected Final (${(matchupProb * 100).toFixed(1)}% likely)`,
+            week1: 16,
+            week2: 17,
+            leg1Status: 16 < currentNflWeek ? 'complete' : (16 === currentNflWeek ? 'live' : 'upcoming'),
+            leg2Status: 17 < currentNflWeek ? 'complete' : (17 === currentNflWeek ? 'live' : 'upcoming'),
+            ...finSim
+          });
+        }
+      }
+
+      possibleFinalsMatchups.sort((a, b) => b.matchupProb - a.matchupProb);
+      if (activeRound === 2 && !winnersSeries.length && possibleFinalsMatchups.length) {
+        finalsProjectedPreviewSeries = possibleFinalsMatchups;
+      }
+
+      // If we are officially in Round 2 (Championship locked), read exact title odds from `winnersSeries` Championship match!
+      if (activeRound === 2 && winnersSeries.length) {
+        const champMatch = winnersSeries.find((s) => s.place === 1) || winnersSeries[0];
+        if (champMatch) {
+          for (const id of titleProbById.keys()) titleProbById.set(id, 0);
+          titleProbById.set(champMatch.teamA.rosterId, champMatch.teamA.seriesWinProb);
+          titleProbById.set(champMatch.teamB.rosterId, champMatch.teamB.seriesWinProb);
+        }
+      }
+
+      championshipOdds = [...sf1Teams, ...sf2Teams].map((t) => ({
+        rosterId: t.rosterId,
+        seed: seedByRosterId.get(t.rosterId) || null,
+        teamName: t.teamName,
+        ownerName: t.ownerName,
+        avatarUrl: t.avatarUrl,
+        semiWinProb: t.seriesWinProb,
+        titleProb: Number((titleProbById.get(t.rosterId) || 0).toFixed(4)),
+        seriesLivePts: t.seriesLivePts,
+        seriesProjImp: t.seriesProjImp
+      })).sort((a, b) => b.titleProb - a.titleProb || b.semiWinProb - a.semiWinProb);
+    }
+
+    return {
+      computeTimeMs: Date.now() - startMs,
+      season: stateW1?.league?.season || '2026',
+      currentNflWeek,
+      activeRound,
+      roundName: activeRound === 1 ? 'Semifinals (Weeks 14–15)' : 'Championship & 3rd Place (Weeks 16–17)',
+      week1,
+      week2,
+      leg1Status,
+      leg2Status,
+      starterSlots,
+      winnersSeries,
+      losersSeries,
+      finalsProjectedPreviewSeries,
+      possibleFinalsMatchups,
+      championshipOdds,
+      nflGamesLeg1: stateW1?.nflGames || [],
+      nflGamesLeg2: stateW2?.nflGames || []
+    };
+  }
+
   return {
     DEFAULT_LEAGUE_ID,
     clearCache,
     getLeagueLiveState,
+    getPlayoffTwoWeekState,
+    simulateTwoWeekH2HSeries,
     getPregameHistoricalWeekState,
     runHistoricalBacktest,
     runRestOfSeasonSimulation,
