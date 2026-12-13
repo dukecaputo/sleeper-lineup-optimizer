@@ -280,11 +280,111 @@
     return byNorm;
   }
 
+  const IDP_ANCILLARY_PRIORS = {
+    DB: { pd: 0.46, pdRawCap: 0.95, tfl: 0.10, qbh: 0.03, ff: 0.03, fr: 0.02 },
+    LB: { pd: 0.22, pdRawCap: 0.50, tfl: 0.38, qbh: 0.16, ff: 0.05, fr: 0.02 },
+    DL: { pd: 0.10, pdRawCap: 0.30, tfl: 0.55, qbh: 0.58, ff: 0.06, fr: 0.02 }
+  };
+
+  /**
+   * Fetch prior completed weeks (up to last 8 completed weeks < activeWeek) of actual NFL IDP stats
+   * so ancillary IDP stats not priced by sportsbooks (especially `idp_pass_def`, worth 2.5 pts each!)
+   * are grounded by Empirical Bayesian shrinkage instead of trusting corrupted Sleeper outlier projections.
+   * Zero hindsight leakage: only reads weeks strictly `< activeWeek`.
+   */
+  async function fetchPriorIdpEmpiricalRates(season, activeWeek) {
+    const out = new Map();
+    if (!activeWeek || activeWeek <= 1) return out;
+    const startW = Math.max(1, activeWeek - 8);
+    const priorWeeks = [];
+    for (let w = startW; w < activeWeek; w++) priorWeeks.push(w);
+    if (!priorWeeks.length) return out;
+
+    const idpQuery = 'position[]=DB&position[]=DL&position[]=LB&season_type=regular';
+    const weekArrays = await Promise.all(
+      priorWeeks.map((w) =>
+        fetchJson(`https://api.sleeper.com/stats/nfl/${season}/${w}?${idpQuery}`, {}, 3600000).catch(() => [])
+      )
+    );
+
+    const acc = new Map();
+    for (const arr of weekArrays) {
+      if (!Array.isArray(arr)) continue;
+      for (const entry of arr) {
+        const s = entry?.stats;
+        if (!s) continue;
+        const snp = Number(s.def_snp || 0);
+        const tkl = Number(s.idp_tkl || ((s.idp_tkl_solo || 0) + (s.idp_tkl_ast || 0)) || 0);
+        const pd = Number(s.idp_pass_def || 0);
+        const sk = Number(s.idp_sack || 0);
+        const intv = Number(s.idp_int || 0);
+        // Only count games where the defender actually played meaningful snaps or recorded stats
+        if (snp < 15 && tkl < 1 && pd <= 0 && sk <= 0 && intv <= 0) continue;
+        const pid = String(entry.player_id);
+        const pos = canonicalPos(entry.player?.position || 'LB');
+        let rec = acc.get(pid);
+        if (!rec) {
+          rec = { pos, games: 0, tkl: 0, pd: 0, sk: 0, intv: 0, tfl: 0, qbh: 0, ff: 0, fr: 0 };
+          acc.set(pid, rec);
+        }
+        rec.games += 1;
+        rec.tkl += tkl;
+        rec.pd += pd;
+        rec.sk += sk;
+        rec.intv += intv;
+        rec.tfl += Number(s.idp_tkl_loss || 0);
+        rec.qbh += Number(s.idp_qb_hit || 0);
+        rec.ff += Number(s.idp_ff || 0);
+        rec.fr += Number(s.idp_fum_rec || 0);
+      }
+    }
+
+    const k0 = 4.0; // Bayesian prior pseudo-games
+    for (const [pid, r] of acc.entries()) {
+      const pr = IDP_ANCILLARY_PRIORS[r.pos] || IDP_ANCILLARY_PRIORS.LB;
+      const denom = r.games + k0;
+      out.set(pid, {
+        games: r.games,
+        rawPdPerG: Number((r.pd / r.games).toFixed(3)),
+        rawTklPerG: Number((r.tkl / r.games).toFixed(2)),
+        bayesPd: Number(((r.pd + k0 * pr.pd) / denom).toFixed(3)),
+        bayesTfl: Number(((r.tfl + k0 * pr.tfl) / denom).toFixed(3)),
+        bayesQbh: Number(((r.qbh + k0 * pr.qbh) / denom).toFixed(3)),
+        bayesFf: Number(((r.ff + k0 * pr.ff) / denom).toFixed(3)),
+        bayesFr: Number(((r.fr + k0 * pr.fr) / denom).toFixed(3))
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Ground `idp_pass_def` against Sleeper outlier projections (e.g. 1.58 PD for a 0.29 PD/g CB or 0.99 PD for a DL)
+   * using Empirical Bayesian shrinkage while preserving genuine league-leading ballhawks (e.g. 1.3–1.5 real PD/g).
+   */
+  function computeGroundedIdpPassDef(pos, rawSlpPd, defInts, idpEmp = null) {
+    const pr = IDP_ANCILLARY_PRIORS[pos] || IDP_ANCILLARY_PRIORS.LB;
+    const slpPd = Math.max(0, Number(rawSlpPd || 0));
+    const intFloor = Math.max(0, Number(defInts || 0)) * 1.5;
+
+    if (idpEmp && idpEmp.games >= 2) {
+      // Prevent corrupted Sleeper outliers (e.g. 1.58 PD when player averages 0.29/g) from inflating projections
+      const sanityCap = Math.max(idpEmp.bayesPd * 1.35, pr.pd * 1.30);
+      const cappedSlpPd = Math.min(slpPd, sanityCap);
+      // Weight actual empirical PD rate strongly (72%) since PD is noisy & unpriced by sportsbooks
+      const blended = 0.72 * idpEmp.bayesPd + 0.28 * cappedSlpPd;
+      return Number(Math.max(intFloor, blended).toFixed(3));
+    }
+
+    // Fallback when no prior games exist (e.g. Week 1 or rookie debut): regress toward positional prior & cap extremes
+    const regressed = 0.50 * slpPd + 0.50 * pr.pd;
+    return Number(Math.max(intFloor, Math.min(pr.pdRawCap, regressed)).toFixed(3));
+  }
+
   /**
    * Convert an Underdog Fantasy player entry (`entry.stats`) into this league's exact custom scoring
    * and structured prop breakdown (`passYds`, `passTd`, `passCmp`, `rushYds`, `rec`, `recYds`, `td`, `anytimeTdProb`, `tackles`, `sacks`, `defInts`).
    */
-  function computeLeaguePointsFromUnderdogEntry(pos, udEntry, projStats, scoringSettings) {
+  function computeLeaguePointsFromUnderdogEntry(pos, udEntry, projStats, scoringSettings, idpEmp = null) {
     if (!udEntry || !udEntry.stats || !scoringSettings) return null;
     const stats = udEntry.stats;
     const isIdp = ['DL', 'LB', 'DB'].includes(pos);
@@ -292,6 +392,9 @@
     if (isIdp) {
       const hasIdpProp = ['tackles_and_assists', 'tackles', 'assists', 'sacks', 'defensive_ints'].some((k) => stats[k] !== undefined);
       if (!hasIdpProp) return null;
+
+      const hasProjStats = Boolean(projStats && Object.keys(projStats).length > 2);
+      const pr = IDP_ANCILLARY_PRIORS[pos] || IDP_ANCILLARY_PRIORS.LB;
 
       const baseTkl = projStats?.idp_tkl !== undefined
         ? Number(projStats.idp_tkl)
@@ -307,29 +410,33 @@
         totalTackles = Number((solo + ast).toFixed(2));
       }
 
-      let sacks = projStats?.idp_sack !== undefined ? Number(projStats.idp_sack) : (pos === 'DL' ? 0.28 : 0.05);
+      // Do NOT invent phantom sacks/INTs/TFLs/FFs when Sleeper's projection intentionally omits them (meaning 0)!
+      let sacks = hasProjStats ? Number(projStats.idp_sack || 0) : (pos === 'DL' ? 0.22 : (pos === 'LB' ? 0.05 : 0.01));
       if (stats.sacks) {
         sacks = Number(invertPoissonMean(Number(stats.sacks.stat_value), Number(stats.sacks.p_over)).toFixed(2));
       }
 
-      let defInts = projStats?.idp_int !== undefined ? Number(projStats.idp_int) : (pos === 'DB' ? 0.10 : 0.04);
+      let defInts = hasProjStats ? Number(projStats.idp_int || 0) : (pos === 'DB' ? 0.09 : (pos === 'LB' ? 0.04 : 0.01));
       if (stats.defensive_ints) {
         defInts = Number(invertPoissonMean(Number(stats.defensive_ints.stat_value), Number(stats.defensive_ints.p_over)).toFixed(2));
       }
 
-      // Scale ancillary IDP stats (QB hits, TFL, pass def, FF/FR) proportionally to Underdog tackle/sack/INT props
-      const tklScale = baseTkl > 0.5 ? Math.max(0.75, Math.min(1.35, totalTackles / baseTkl)) : 1.0;
-      const tfl = projStats?.idp_tkl_loss !== undefined
-        ? Number(projStats.idp_tkl_loss) * tklScale
-        : (sacks * 0.85 + totalTackles * 0.06);
-      const qbHit = projStats?.idp_qb_hit !== undefined
-        ? (stats.sacks ? Math.max(Number(projStats.idp_qb_hit), sacks * 1.55) : Number(projStats.idp_qb_hit))
-        : (sacks * 1.55);
-      const passDef = projStats?.idp_pass_def !== undefined
-        ? (stats.defensive_ints ? Math.max(Number(projStats.idp_pass_def), defInts * 2.8) : Number(projStats.idp_pass_def))
-        : (defInts * 2.8 + (pos === 'DB' ? 0.35 : 0.12));
-      const ff = projStats?.idp_ff !== undefined ? Number(projStats.idp_ff) : 0.05;
-      const fumRec = projStats?.idp_fum_rec !== undefined ? Number(projStats.idp_fum_rec) : 0.03;
+      // Ground ancillary IDP stats (pass def, TFL, QB hits, FF/FR) using empirical Bayesian rates + sanity caps
+      const tklScale = baseTkl > 1.5 ? Math.max(0.75, Math.min(1.30, totalTackles / baseTkl)) : 1.0;
+      const slpTfl = hasProjStats ? Number(projStats.idp_tkl_loss || 0) * tklScale : (sacks * 0.70 + totalTackles * 0.03);
+      const tfl = idpEmp && idpEmp.games >= 2 ? (0.55 * idpEmp.bayesTfl + 0.45 * slpTfl) : slpTfl;
+
+      const slpQbh = hasProjStats ? Number(projStats.idp_qb_hit || 0) : (sacks * 1.35);
+      const qbHit = stats.sacks
+        ? Math.max(slpQbh, sacks * 1.35)
+        : (idpEmp && idpEmp.games >= 2 ? (0.55 * idpEmp.bayesQbh + 0.45 * slpQbh) : slpQbh);
+
+      const passDef = computeGroundedIdpPassDef(pos, projStats?.idp_pass_def, defInts, idpEmp);
+
+      const slpFf = hasProjStats ? Number(projStats.idp_ff || 0) : pr.ff;
+      const ff = idpEmp && idpEmp.games >= 2 ? (0.50 * idpEmp.bayesFf + 0.50 * slpFf) : slpFf;
+      const slpFr = hasProjStats ? Number(projStats.idp_fum_rec || 0) : pr.fr;
+      const fumRec = idpEmp && idpEmp.games >= 2 ? (0.50 * idpEmp.bayesFr + 0.50 * slpFr) : slpFr;
 
       const pts =
         totalTackles * (scoringSettings.idp_tkl ?? 0.5) +
@@ -354,6 +461,7 @@
           tackles: totalTackles,
           sacks,
           defInts,
+          passDef: Number(passDef.toFixed(2)),
           source: 'Underdog IDP Props'
         }
       };
@@ -833,7 +941,7 @@
    *  - Prediction Market Win Probability & Vegas Implied Team Total environment adjustment
    *  - Live in-game Bayesian usage, game script, and Red Zone micro-states
    */
-  function modelPlayer(playerId, actualPts, projEntry, statEntry, gameState, scoringSettings, sbPropEntry = null, marketWeight = 1.0, udEntry = null, marketSource = 'consensus') {
+  function modelPlayer(playerId, actualPts, projEntry, statEntry, gameState, scoringSettings, sbPropEntry = null, marketWeight = 1.0, udEntry = null, marketSource = 'consensus', idpEmp = null) {
     const pInfo = (projEntry && projEntry.player) || (statEntry && statEntry.player) || {};
     const projStats = (projEntry && projEntry.stats) || {};
     const liveStats = (statEntry && statEntry.stats) || {};
@@ -874,7 +982,7 @@
     const vegasTotal = gameState ? gameState.vegasTotal : 45.0;
 
     // 1. Underdog Fantasy Live Market Props (All NFL Games: Sun 1pm, 4pm, SNF, MNF, TNF + IDP)
-    const udParsed = udEntry ? computeLeaguePointsFromUnderdogEntry(pos, udEntry, projStats, scoringSettings) : null;
+    const udParsed = udEntry ? computeLeaguePointsFromUnderdogEntry(pos, udEntry, projStats, scoringSettings, idpEmp) : null;
     const rawUdProj = udParsed ? udParsed.pts : null;
 
     // 2. OWS Sportsbook Prop Implied Points (Sunday Main Slate)
@@ -916,8 +1024,19 @@
       envScaleMult = pos === 'DL' ? oppPassHeavy : gamePace;
     }
 
-    const vegasMarketProj = customLeaguePregameProj > 0
-      ? Number((customLeaguePregameProj * envScaleMult).toFixed(2))
+    let groundedCustomPregameProj = customLeaguePregameProj;
+    if (isIdpPosBase && customLeaguePregameProj > 0.2) {
+      // Ground Sleeper-only IDP projections against outlier `idp_pass_def` spikes (worth 2.5 pts/PD)
+      const rawSlpPd = Number(projStats.idp_pass_def || 0);
+      const pdWeight = Number(scoringSettings?.idp_pass_def ?? 2.5);
+      if (rawSlpPd > 0 || (idpEmp && idpEmp.games >= 2)) {
+        const groundedPd = computeGroundedIdpPassDef(pos, rawSlpPd, projStats.idp_int, idpEmp);
+        groundedCustomPregameProj = Math.max(0.2, customLeaguePregameProj + (groundedPd - rawSlpPd) * pdWeight);
+      }
+    }
+
+    const vegasMarketProj = groundedCustomPregameProj > 0
+      ? Number((groundedCustomPregameProj * envScaleMult).toFixed(2))
       : 0;
     const vegasPropsObj = synthesizeVegasMarketProps(pos, projStats, envScaleMult);
 
@@ -966,16 +1085,16 @@
       }
     }
 
-    let marketImpliedPregame = customLeaguePregameProj;
+    let marketImpliedPregame = groundedCustomPregameProj;
     let displayMarketProj = vegasMarketProj;
     if (activeDirectMarketProj !== null && activeDirectMarketProj > 0) {
       const pmScriptBoost = pos === 'RB' ? (1 + pmEdge * 0.18) : (['QB', 'WR', 'TE'].includes(pos) ? (1 + pmEdge * 0.08) : 1.0);
       const pureMarketEst = activeDirectMarketProj * pmScriptBoost;
       displayMarketProj = Number(pureMarketEst.toFixed(2));
-      marketImpliedPregame = marketWeight * pureMarketEst + (1 - marketWeight) * customLeaguePregameProj;
-    } else if (customLeaguePregameProj > 0 && gameState && gameState.status !== 'bye') {
+      marketImpliedPregame = marketWeight * pureMarketEst + (1 - marketWeight) * groundedCustomPregameProj;
+    } else if (groundedCustomPregameProj > 0 && gameState && gameState.status !== 'bye') {
       displayMarketProj = vegasMarketProj;
-      marketImpliedPregame = marketWeight * vegasMarketProj + (1 - marketWeight) * customLeaguePregameProj;
+      marketImpliedPregame = marketWeight * vegasMarketProj + (1 - marketWeight) * groundedCustomPregameProj;
     }
 
     const LIVE_STAT_KEYS = [
@@ -1201,8 +1320,11 @@
     } else {
       const tklTot = Number(activePropsObj?.tackles ?? projStats.idp_tkl ?? ((projStats.idp_tkl_solo || 0) + (projStats.idp_tkl_ast || 0)) ?? 0);
       const soloShare = pos === 'DL' ? 0.58 : (pos === 'LB' ? 0.60 : 0.68);
-      const tklValue = tklTot * (soloShare * Number(scoringSettings.idp_tkl_solo || 1.5) + (1 - soloShare) * Number(scoringSettings.idp_tkl_ast || 0.75));
-      volumeFloorPts = tklValue * 0.84;
+      const wTklBase = Number(scoringSettings.idp_tkl ?? 0);
+      const wSolo = wTklBase + Number(scoringSettings.idp_tkl_solo ?? 0);
+      const wAst = wTklBase + Number(scoringSettings.idp_tkl_ast ?? 0);
+      const effTklW = (wSolo + wAst) > 0 ? (soloShare * wSolo + (1 - soloShare) * wAst) : 0.5;
+      volumeFloorPts = tklTot * effTklW * 0.84;
     }
 
     const volumeFloorRatio = marketImpliedPregame > 0.5
@@ -4301,7 +4423,7 @@
       query: `query batch_scores { scores(sport: "nfl", season_type: "regular", season: "${season}", week: ${activeWeek}) { game_id status metadata date start_time } }`
     });
 
-    const [matchups, projections, stats, scoresResp] = await Promise.all([
+    const [matchups, projections, stats, scoresResp, idpEmpMap] = await Promise.all([
       fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/matchups/${activeWeek}`, {}, liveTtl),
       fetchJson(`https://api.sleeper.com/projections/nfl/${season}/${activeWeek}?${canonicalPosQuery}`, {}, metaTtl),
       fetchJson(`https://api.sleeper.com/stats/nfl/${season}/${activeWeek}?${canonicalPosQuery}`, {}, liveTtl),
@@ -4309,7 +4431,8 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: graphqlQuery
-      }, liveTtl)
+      }, liveTtl),
+      fetchPriorIdpEmpiricalRates(season, activeWeek).catch(() => new Map())
     ]);
 
     // Build external game odds & sportsbook player prop maps (when activeWeek matches current week)
@@ -4412,7 +4535,7 @@
       if (isCurrentWeek && gs && gs.status === 'in_game' && sEntry && sEntry.stats && Object.keys(sEntry.stats).length > 0) {
         liveActualPts = Number(computeCustomPoints(sEntry.stats, scoringSettings).toFixed(2));
       }
-      const modeled = modelPlayer(pidStr, liveActualPts, pEntry, sEntry, gs, scoringSettings, sbEntry, marketWeight, udEntry, marketSource);
+      const modeled = modelPlayer(pidStr, liveActualPts, pEntry, sEntry, gs, scoringSettings, sbEntry, marketWeight, udEntry, marketSource, idpEmpMap.get(pidStr) || null);
       modeled.slot = slotName;
       return modeled;
     };
@@ -4478,7 +4601,12 @@
         waiverIdpPlayers.push(modeled);
       }
     }
-    waiverIdpPlayers.sort((a, b) => (b.sportsbookProj ?? b.improvedProj) - (a.sportsbookProj ?? a.improvedProj) || b.improvedProj - a.improvedProj);
+    waiverIdpPlayers.sort((a, b) => {
+      const aActive = a.gameStatus === 'pre_game' ? 1 : 0;
+      const bActive = b.gameStatus === 'pre_game' ? 1 : 0;
+      if (bActive !== aActive) return bActive - aActive;
+      return b.improvedProj - a.improvedProj || (b.sportsbookProj ?? 0) - (a.sportsbookProj ?? 0);
+    });
 
     await fetchAndAttachRollingEmpiricalProfiles(leagueId, activeWeek, rostersData);
 
@@ -4544,14 +4672,15 @@
       query: `query batch_scores { scores(sport: "nfl", season_type: "regular", season: "${season}", week: ${activeWeek}) { game_id status metadata date start_time } }`
     });
 
-    const [matchups, projections, scoresResp] = await Promise.all([
+    const [matchups, projections, scoresResp, idpEmpMap] = await Promise.all([
       fetchJson(`https://api.sleeper.app/v1/league/${leagueId}/matchups/${activeWeek}`, {}, longTtl),
       fetchJson(`https://api.sleeper.com/projections/nfl/${season}/${activeWeek}?${canonicalPosQuery}`, {}, longTtl),
       fetchJson('https://api.sleeper.com/graphql', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: graphqlQuery
-      }, longTtl)
+      }, longTtl),
+      fetchPriorIdpEmpiricalRates(season, activeWeek).catch(() => new Map())
     ]);
 
     // Derive pregame implied game totals from each team's QB1 + top skill projections + historical metadata.spread
@@ -4648,7 +4777,7 @@
         const team = normalizeTeamCode(pEntry?.team || pEntry?.player?.team || 'FA');
         const gs = gameStatesByTeam[team] || null;
         // Pass actualPts = 0 and statEntry = null so modelPlayer runs 100% pregame!
-        const modeled = modelPlayer(pidStr, 0, pEntry, null, gs, scoringSettings, null, marketWeight);
+        const modeled = modelPlayer(pidStr, 0, pEntry, null, gs, scoringSettings, null, marketWeight, null, 'consensus', idpEmpMap.get(pidStr) || null);
         modeled.slot = slotName;
         modeled.realizedActualPts = Number((realizedPts ?? 0).toFixed(2));
         return modeled;
@@ -4709,7 +4838,7 @@
         ...rawPEntry,
         player: { ...pInfo, injury_status: prePts > 0.5 ? null : pInfo.injury_status }
       };
-      const modeled = modelPlayer(pidStr, 0, pEntry, null, gs, scoringSettings, null, marketWeight);
+      const modeled = modelPlayer(pidStr, 0, pEntry, null, gs, scoringSettings, null, marketWeight, null, 'consensus', idpEmpMap.get(pidStr) || null);
       modeled.slot = cPos;
       if (modeled.improvedProj >= 2.2) histWaiverIdps.push(modeled);
     }
