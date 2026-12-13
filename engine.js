@@ -2747,12 +2747,25 @@
       useAdaptivePosture: opts.useAdaptivePosture !== undefined ? Boolean(opts.useAdaptivePosture) : true
     };
 
-    const rostersData = stateData.rostersData || [];
+    const playoffContext = opts.playoffContext || null;
+    const isPlayoffMode = Boolean(playoffContext);
+
+    const rostersData = (stateData.rostersData || []).map((r) => {
+      if (isPlayoffMode && playoffContext.oppActiveRosterOverride && Number(r.rosterId) === Number(playoffContext.oppRosterId)) {
+        return playoffContext.oppActiveRosterOverride;
+      }
+      if (isPlayoffMode && playoffContext.myActiveRosterOverride && Number(r.rosterId) === Number(targetRosterId)) {
+        return playoffContext.myActiveRosterOverride;
+      }
+      return r;
+    });
     const targetTeamIdx = rostersData.findIndex((r) => r.rosterId === Number(targetRosterId));
     if (targetTeamIdx < 0) return null;
 
     const targetRoster = rostersData[targetTeamIdx];
-    const oppRoster = rostersData.find((r) => r.matchupId === targetRoster.matchupId && r.rosterId !== targetRoster.rosterId) || null;
+    const oppRoster = isPlayoffMode
+      ? (rostersData.find((r) => Number(r.rosterId) === Number(playoffContext.oppRosterId)) || null)
+      : (rostersData.find((r) => r.matchupId === targetRoster.matchupId && r.rosterId !== targetRoster.rosterId) || null);
     const slots = stateData.league.starterSlots || [];
 
     const adjustPlayerForOptions = (rawP) => {
@@ -2989,6 +3002,106 @@
       fifthOtherScore[s] = nineBuf[Math.max(0, nineBuf.length - 5)];
     }
 
+    // In 2-Week Playoff Mode (Weeks 14+15 or 16+17, NO Medians):
+    // Simulate the OTHER leg's correlated H2H margin (`otherOpp[s] - otherMy[s]`, or exact locked final diff
+    // if the other leg is already complete) and fold it into `oppTrialScores[s]` so `A_active > oppTrialScores[s]`
+    // is MATHEMATICALLY IDENTICAL to winning the 2-week combined series!
+    let otherLegMyMean = 0;
+    let otherLegOppMean = 0;
+    let otherLegMyActual = 0;
+    let otherLegOppActual = 0;
+    let otherLegDiffVar = 0;
+    let activeOppRawMean = 0;
+    const otherLegDiffTrials = isPlayoffMode ? new Float32Array(numSims) : null;
+
+    if (isPlayoffMode) {
+      const oMy = playoffContext.otherLegMyRoster;
+      const oOpp = playoffContext.otherLegOppRoster;
+      otherLegMyMean = Number((oMy?.improvedTotalProj || oMy?.currentPts || 0).toFixed(2));
+      otherLegOppMean = Number((oOpp?.improvedTotalProj || oOpp?.currentPts || 0).toFixed(2));
+      otherLegMyActual = Number((oMy?.currentPts || 0).toFixed(2));
+      otherLegOppActual = Number((oOpp?.currentPts || 0).toFixed(2));
+
+      // Draw `numSims` correlated trials for the other leg using the exact Block-Cholesky game model
+      const oRng = new FastRNG(20269901 + (playoffContext.otherLegWeek || 15) * 131 + Number(targetRosterId));
+      const oPlayersMap = new Map();
+      const oBuckets = new Map();
+      for (const r of [oMy, oOpp]) {
+        for (const p of (r?.starters || [])) {
+          if (p && p.playerId !== '0' && (p.remMeanImproved > 0.001 || p.remSdImproved > 0.001)) {
+            if (!oPlayersMap.has(p.playerId)) {
+              oPlayersMap.set(p.playerId, p);
+              const gk = p.gameId || `osolo_${p.playerId}`;
+              if (!oBuckets.has(gk)) oBuckets.set(gk, []);
+              oBuckets.get(gk).push(p);
+            }
+          }
+        }
+      }
+      const oBlocks = [];
+      const oSlotMap = new Map();
+      let oTotal = 0;
+      for (const [, bucket] of oBuckets.entries()) {
+        const m = bucket.length;
+        const corr = Array.from({ length: m }, () => new Float64Array(m));
+        for (let i = 0; i < m; i++) {
+          corr[i][i] = 1.0;
+          for (let j = i + 1; j < m; j++) {
+            const c = computePairwisePlayerCorrelation(bucket[i], bucket[j]);
+            corr[i][j] = c;
+            corr[j][i] = c;
+          }
+        }
+        const L = computeCholeskyFactor(corr);
+        const gIds = new Int32Array(m);
+        for (let i = 0; i < m; i++) {
+          const gIdx = oTotal++;
+          gIds[i] = gIdx;
+          oSlotMap.set(bucket[i].playerId, gIdx);
+        }
+        oBlocks.push({ m, L, players: bucket, gIds });
+      }
+      const oMyIds = [];
+      const oOppIds = [];
+      for (const p of (oMy?.starters || [])) if (p && oSlotMap.has(p.playerId)) oMyIds.push(oSlotMap.get(p.playerId));
+      for (const p of (oOpp?.starters || [])) if (p && oSlotMap.has(p.playerId)) oOppIds.push(oSlotMap.get(p.playerId));
+
+      const oMaxM = Math.max(1, ...oBlocks.map((b) => b.m));
+      const oZ = new Float64Array(oMaxM);
+      const oRem = new Float64Array(oTotal);
+      let dSum = 0, dSq = 0;
+      for (let s = 0; s < numSims; s++) {
+        for (let b = 0; b < oBlocks.length; b++) {
+          const blk = oBlocks[b];
+          for (let i = 0; i < blk.m; i++) oZ[i] = oRng.nextGaussian();
+          for (let i = 0; i < blk.m; i++) {
+            let x = 0;
+            const row = blk.L[i];
+            for (let j = 0; j <= i; j++) x += row[j] * oZ[j];
+            const pl = blk.players[i];
+            oRem[blk.gIds[i]] = Math.max(0, sampleSkewedRemaining(x, pl.remMeanImproved, pl.remSdImproved, pl.skewness));
+          }
+        }
+        let mTot = otherLegMyActual;
+        let oTot = otherLegOppActual;
+        for (let k = 0; k < oMyIds.length; k++) mTot += oRem[oMyIds[k]];
+        for (let k = 0; k < oOppIds.length; k++) oTot += oRem[oOppIds[k]];
+        const netOppNeeded = oTot - mTot; // positive => we trail in other leg, need MORE pts in active leg
+        otherLegDiffTrials[s] = netOppNeeded;
+        dSum += netOppNeeded;
+        dSq += netOppNeeded * netOppNeeded;
+      }
+      const dMean = dSum / numSims;
+      otherLegDiffVar = Math.max(0, dSq / numSims - dMean * dMean);
+
+      let rawOppSum = 0;
+      for (let s = 0; s < numSims; s++) {
+        rawOppSum += oppTrialScores[s];
+        oppTrialScores[s] = oppTrialScores[s] + otherLegDiffTrials[s];
+      }
+      activeOppRawMean = rawOppSum / numSims;
+    }
+
     // Precompute opponent & median cutoff mean/variance for exact correlated Rao-Blackwell variance reduction
     let oppSum = 0, oppSqSum = 0, medSum = 0, medSqSum = 0;
     for (let s = 0; s < numSims; s++) {
@@ -3190,7 +3303,9 @@
       const indepSd = Math.sqrt(Math.max(1.0, indepVar));
 
       const activeIds = new Int32Array(simIds);
-      const targetWinScore = Number(Math.max(medMeanExact, 0.58 * medMeanExact + 0.42 * oppMeanExact).toFixed(2));
+      const targetWinScore = isPlayoffMode
+        ? Number(oppMeanExact.toFixed(2))
+        : Number(Math.max(medMeanExact, 0.58 * medMeanExact + 0.42 * oppMeanExact).toFixed(2));
       let h2hWins = 0;
       let medWins = 0;
       let bothWins = 0;
@@ -3259,20 +3374,20 @@
       const tgtDiffSd = Math.sqrt(Math.max(9.0, exactVar + 0.35 * medVarExact));
       const exactH2hProb = normalCdf((expectedPts - oppMeanExact) / h2hDiffSd);
       const exactMedProb = normalCdf((expectedPts - medMeanExact) / medDiffSd);
-      const exactTgtProb = normalCdf((expectedPts - targetWinScore) / tgtDiffSd);
+      const exactTgtProb = isPlayoffMode ? exactH2hProb : normalCdf((expectedPts - targetWinScore) / tgtDiffSd);
 
       const mcH2hProb = h2hWins / numSims;
       const mcMedProb = medWins / numSims;
-      const mcTgtProb = hitTargetSum / numSims;
+      const mcTgtProb = isPlayoffMode ? mcH2hProb : (hitTargetSum / numSims);
 
       const h2hProb = 0.55 * exactH2hProb + 0.45 * mcH2hProb;
       const medProb = 0.55 * exactMedProb + 0.45 * mcMedProb;
-      const probHitTarget = 0.55 * exactTgtProb + 0.45 * mcTgtProb;
+      const probHitTarget = isPlayoffMode ? h2hProb : (0.55 * exactTgtProb + 0.45 * mcTgtProb);
       const prob2_0 = bothWins / numSims;
       const prob0_2 = zeroWins / numSims;
       const prob1_1 = Math.max(0, 1 - prob2_0 - prob0_2);
-      const probAvoid0_2 = Math.max(0, 1 - prob0_2);
-      const expWins = h2hProb + medProb;
+      const probAvoid0_2 = isPlayoffMode ? h2hProb : Math.max(0, 1 - prob0_2);
+      const expWins = isPlayoffMode ? h2hProb : (h2hProb + medProb);
 
       let distribution = null;
       if (includeDistribution && indepSamples) {
@@ -3556,17 +3671,44 @@
     const currentSetMetrics = evaluateCandidateLineup(rawStarters, true);
     const sleeperMaxMetrics = evaluateCandidateLineup(sleeperMaxLineup, true);
 
-    // Option 8 (useAdaptivePosture): Determine Live Opponent & Median Conditioned Posture
+    // Option 8 (useAdaptivePosture): Determine Live Opponent & Median (or 2-Week Playoff H2H) Conditioned Posture
     const lockedCountNow = lockedSlots.filter(Boolean).length;
-    let adaptivePosture = {
-      mode: 'MIN_OUTCOME_TARGET',
-      label: `🎯 Minimum Outcome & Variance Minimization (Target ≥ ${currentSetMetrics.targetWinScore.toFixed(1)} Pts & Avoid 0-2)`,
-      lambdaSd: 0.012,
-      stackPen: 0.008,
-      floorWeight: 0.025
-    };
+    let adaptivePosture = isPlayoffMode
+      ? {
+          mode: 'MIN_OUTCOME_TARGET',
+          label: `🏆 2-Week Playoff H2H Floor & Variance Minimization (Need ≥ ${currentSetMetrics.targetWinScore.toFixed(1)} Pts in Wk ${playoffContext.activeLegWeek} — No Medians)`,
+          lambdaSd: 0.014,
+          stackPen: 0.009,
+          floorWeight: 0.028
+        }
+      : {
+          mode: 'MIN_OUTCOME_TARGET',
+          label: `🎯 Minimum Outcome & Variance Minimization (Target ≥ ${currentSetMetrics.targetWinScore.toFixed(1)} Pts & Avoid 0-2)`,
+          lambdaSd: 0.012,
+          stackPen: 0.008,
+          floorWeight: 0.025
+        };
+
     if (optFlags.useAdaptivePosture) {
-      if (currentSetMetrics.h2hWinProb < 0.25 && currentSetMetrics.medianWinProb < 0.25 && lockedCountNow >= 5) {
+      if (isPlayoffMode) {
+        if (currentSetMetrics.h2hWinProb <= 0.36) {
+          adaptivePosture = {
+            mode: 'CHASE_CEILING',
+            label: `🚀 2-Week Playoff Deficit Chase Posture (2-Wk Win ${(currentSetMetrics.h2hWinProb * 100).toFixed(0)}% — Maximizing Ceiling & Correlated Stack Upside)`,
+            lambdaSd: -0.012,
+            stackPen: -0.012,
+            floorWeight: 0.004
+          };
+        } else if (currentSetMetrics.h2hWinProb >= 0.62) {
+          adaptivePosture = {
+            mode: 'PROTECT_LEAD',
+            label: `🛡️ 2-Week Playoff Lead-Protection Posture (2-Wk Win ${(currentSetMetrics.h2hWinProb * 100).toFixed(0)}% — Locking Down p20 Floor & Minimizing σ)`,
+            lambdaSd: 0.018,
+            stackPen: 0.013,
+            floorWeight: 0.032
+          };
+        }
+      } else if (currentSetMetrics.h2hWinProb < 0.25 && currentSetMetrics.medianWinProb < 0.25 && lockedCountNow >= 5) {
         adaptivePosture = {
           mode: 'CHASE_CEILING',
           label: '🚀 Late-Week Deficit Chase Posture (Trailing Both H2H & Median — Maximizing p90 Ceiling & Stack Upside)',
@@ -3606,6 +3748,28 @@
       const m = c.metrics;
       const lineupRiskAdjPts = c.lineup.reduce((s, p) => s + ((p && (p.riskAdjustedScore ?? p.improvedProj)) || 0), 0);
       const excessStackSd = Math.max(0, m.volatilityDeltaSd);
+
+      // 2-WEEK PLAYOFF MODE: PURE 2-WEEK H2H (ZERO MEDIAN WEIGHT!)
+      if (isPlayoffMode) {
+        if (objective === 'points') return m.expectedPts;
+        if (objective === 'cvar_p20') {
+          return lineupRiskAdjPts - (optFlags.useAntiStackDiversification ? 0.85 * excessStackSd : 0) + 2.2 * m.h2hWinProb;
+        }
+        if (objective === 'h2h') {
+          return m.h2hWinProb + 0.032 * lineupRiskAdjPts - (optFlags.useAntiStackDiversification ? adaptivePosture.stackPen * excessStackSd : 0);
+        }
+        // Default 2-Week Playoff Floor & Variance Survival (Pure H2H + Floor Protection / Deficit Chase)
+        let score = 1.65 * m.h2hWinProb;
+        if (optFlags.useFloorVariancePenalty) {
+          score += (adaptivePosture.mode === 'CHASE_CEILING' ? 0.032 * m.expectedPts + 0.014 * m.p90 : 0.045 * lineupRiskAdjPts);
+        } else {
+          score += 0.045 * m.expectedPts;
+        }
+        if (optFlags.useAntiStackDiversification) {
+          score -= adaptivePosture.stackPen * excessStackSd;
+        }
+        return score;
+      }
 
       if (objective === 'h2h') {
         return m.h2hWinProb + 0.035 * lineupRiskAdjPts - (optFlags.useAntiStackDiversification ? 0.012 * excessStackSd : 0);
@@ -4052,14 +4216,18 @@
     const lineupPresets = [
       {
         id: 'optimal',
-        label: '🏆 #1 Optimal Vegas Lineup',
-        subtitle: `Max Expected Wins (${optimalCandidate.metrics.expectedWeeklyWins.toFixed(3)}) • ${optimalCandidate.metrics.expectedPts.toFixed(1)} pts`,
+        label: isPlayoffMode ? '🏆 #1 Playoff Optimal Lineup' : '🏆 #1 Optimal Vegas Lineup',
+        subtitle: isPlayoffMode
+          ? `2-Wk H2H Win ${(optimalCandidate.metrics.h2hWinProb * 100).toFixed(1)}% • ${optimalCandidate.metrics.expectedPts.toFixed(1)} pts`
+          : `Max Expected Wins (${optimalCandidate.metrics.expectedWeeklyWins.toFixed(3)}) • ${optimalCandidate.metrics.expectedPts.toFixed(1)} pts`,
         lineup: alignedOptimalLineup
       },
       {
         id: 'current',
         label: '📋 Current Sleeper Lineup',
-        subtitle: `Your Live Starters (${currentSetMetrics.expectedWeeklyWins.toFixed(3)} E[Wins]) • ${currentSetMetrics.expectedPts.toFixed(1)} pts`,
+        subtitle: isPlayoffMode
+          ? `Your Starters (${(currentSetMetrics.h2hWinProb * 100).toFixed(1)}% 2-Wk Win) • ${currentSetMetrics.expectedPts.toFixed(1)} pts`
+          : `Your Live Starters (${currentSetMetrics.expectedWeeklyWins.toFixed(3)} E[Wins]) • ${currentSetMetrics.expectedPts.toFixed(1)} pts`,
         lineup: rawStarters
       },
       {
@@ -6481,7 +6649,7 @@
    * Combines Weeks 14 + 15 (Semifinals) and Weeks 16 + 17 (Championship & 3rd Place)
    * using live Sleeper brackets, real-time active-week data, and future-week optimal lineups.
    */
-  async function getPlayoffTwoWeekState(leagueId = DEFAULT_LEAGUE_ID, requestedRound = null, forceRefresh = false, marketWeight = 1.0, existingLiveState = null, autoFillUnsetLive = false) {
+  async function getPlayoffTwoWeekState(leagueId = DEFAULT_LEAGUE_ID, requestedRound = null, forceRefresh = false, marketWeight = 1.0, existingLiveState = null, autoFillUnsetLive = false, marketSource = 'consensus') {
     const startMs = Date.now();
     const bracketTtl = forceRefresh ? 0 : 60000;
 
@@ -6500,7 +6668,7 @@
       if (existingLiveState && existingLiveState.league && Number(existingLiveState.league.week) === Number(w)) {
         return existingLiveState;
       }
-      return getLeagueLiveState(leagueId, w, forceRefresh && w === currentNflWeek, false, marketWeight);
+      return getLeagueLiveState(leagueId, w, forceRefresh && w === currentNflWeek, false, marketWeight, marketSource);
     };
 
     const [winnersBracket, losersBracket, stateW1, stateW2] = await Promise.all([
@@ -6726,8 +6894,164 @@
       possibleFinalsMatchups,
       championshipOdds,
       nflGamesLeg1: stateW1?.nflGames || [],
-      nflGamesLeg2: stateW2?.nflGames || []
+      nflGamesLeg2: stateW2?.nflGames || [],
+      stateW1,
+      stateW2
     };
+  }
+
+  /**
+   * 2-WEEK CUMULATIVE H2H PLAYOFF LINEUP OPTIMIZER (NO MEDIANS)
+   * Optimizes `targetRosterId`'s 14-slot lineup for either Leg 1 (Wk 14 / 16) or Leg 2 (Wk 15 / 17)
+   * of a 2-week playoff series against their exact playoff bracket opponent, incorporating:
+   *  - Exact locked Leg 1 final score carryover (when optimizing Leg 2) OR correlated Leg 2 projection (when optimizing Leg 1)
+   *  - Pure 2-Week H2H Win Probability (ZERO league medians!)
+   *  - All 8 Floor & Variance-Minimization options + Live Player Locking
+   *  - Smart auto-projection of an opponent's unset pre-game roster (so you never optimize against a 0.0 phantom opponent)
+   */
+  function runPlayoffTwoWeekLineupOptimizer(playoffState, targetRosterId = 3, options = {}) {
+    if (!playoffState || !playoffState.stateW1 || !playoffState.stateW2) return null;
+    const rid = Number(targetRosterId);
+    const opts = options || {};
+    const requestedLeg = opts.legNum ? Number(opts.legNum) : (playoffState.leg1Status === 'complete' && playoffState.leg2Status !== 'upcoming' ? 2 : 1);
+    const activeLegNum = requestedLeg === 2 ? 2 : 1;
+    const autoFillOppUnset = opts.autoFillOppUnset !== undefined ? Boolean(opts.autoFillOppUnset) : true;
+
+    const allSeries = [
+      ...(playoffState.winnersSeries || []),
+      ...(playoffState.finalsProjectedPreviewSeries || []),
+      ...(playoffState.losersSeries || [])
+    ];
+
+    // Find targetRosterId's playoff series (or if not in bracket, pick primary series & warn cleanly)
+    let matchedSeries = allSeries.find((s) => Number(s.teamA.rosterId) === rid || Number(s.teamB.rosterId) === rid) || null;
+    const inPlayoffSeries = Boolean(matchedSeries);
+    if (!matchedSeries) {
+      // Fallback: let non-playoff teams still run 2-week H2H optimization against their scheduled opponent or #1 seed
+      const fallbackOpp = (playoffState.stateW1.rostersData || []).find((r) => Number(r.rosterId) !== rid);
+      const rMe1 = (playoffState.stateW1.rostersData || []).find((r) => Number(r.rosterId) === rid);
+      const rMe2 = (playoffState.stateW2.rostersData || []).find((r) => Number(r.rosterId) === rid);
+      const rOpp1 = fallbackOpp;
+      const rOpp2 = (playoffState.stateW2.rostersData || []).find((r) => Number(r.rosterId) === Number(fallbackOpp?.rosterId));
+      if (!rMe1 || !rOpp1) return null;
+      matchedSeries = {
+        seriesId: `custom_${rid}_vs_${rOpp1.rosterId}`,
+        label: `2-Week H2H Simulation`,
+        week1: playoffState.week1,
+        week2: playoffState.week2,
+        leg1Status: playoffState.leg1Status,
+        leg2Status: playoffState.leg2Status,
+        teamA: { rosterId: rid, teamName: rMe1.teamName, leg1: rMe1, leg2: rMe2 },
+        teamB: { rosterId: rOpp1.rosterId, teamName: rOpp1.teamName, leg1: rOpp1, leg2: rOpp2 }
+      };
+    }
+
+    const isTeamA = Number(matchedSeries.teamA.rosterId) === rid;
+    const mySeriesTeam = isTeamA ? matchedSeries.teamA : matchedSeries.teamB;
+    const oppSeriesTeam = isTeamA ? matchedSeries.teamB : matchedSeries.teamA;
+
+    const activeState = activeLegNum === 1 ? playoffState.stateW1 : playoffState.stateW2;
+    const otherState = activeLegNum === 1 ? playoffState.stateW2 : playoffState.stateW1;
+    const activeLegWeek = activeLegNum === 1 ? playoffState.week1 : playoffState.week2;
+    const otherLegWeek = activeLegNum === 1 ? playoffState.week2 : playoffState.week1;
+    const activeLegStatus = activeLegNum === 1 ? playoffState.leg1Status : playoffState.leg2Status;
+    const otherLegStatus = activeLegNum === 1 ? playoffState.leg2Status : playoffState.leg1Status;
+
+    const slots = playoffState.starterSlots || activeState.league.starterSlots || [];
+    const myActiveRaw = activeLegNum === 1 ? mySeriesTeam.leg1 : mySeriesTeam.leg2;
+    const oppActiveFromSeries = activeLegNum === 1 ? oppSeriesTeam.leg1 : oppSeriesTeam.leg2;
+    const myOtherLeg = activeLegNum === 1 ? mySeriesTeam.leg2 : mySeriesTeam.leg1;
+    const oppOtherFromSeries = activeLegNum === 1 ? oppSeriesTeam.leg2 : oppSeriesTeam.leg1;
+
+    // Check raw Sleeper starter counts on both legs so autoFillOppUnset toggle works cleanly regardless of how playoffState was built
+    const oppActiveRawSleeper = (activeState?.rostersData || []).find((r) => Number(r.rosterId) === Number(oppSeriesTeam.rosterId)) || oppActiveFromSeries;
+    const oppOtherRawSleeper = (otherState?.rostersData || []).find((r) => Number(r.rosterId) === Number(oppSeriesTeam.rosterId)) || oppOtherFromSeries;
+    const oppEmptyCount = (oppActiveRawSleeper?.starters || []).filter((p) => !p || !p.playerId || String(p.playerId) === '0').length;
+    const oppOtherEmptyCount = (oppOtherRawSleeper?.starters || []).filter((p) => !p || !p.playerId || String(p.playerId) === '0').length;
+
+    let oppActiveOverride = activeLegStatus === 'upcoming' ? oppActiveFromSeries : oppActiveRawSleeper;
+    let oppOtherOverride = otherLegStatus === 'upcoming' ? oppOtherFromSeries : oppOtherRawSleeper;
+    let oppWasAutoFilled = false;
+    if (autoFillOppUnset && activeLegStatus !== 'complete' && oppEmptyCount >= 4) {
+      oppActiveOverride = prepareFutureLegRoster(oppActiveRawSleeper, slots);
+      oppWasAutoFilled = true;
+    }
+    if (autoFillOppUnset && otherLegStatus !== 'complete' && oppOtherEmptyCount >= 4) {
+      oppOtherOverride = prepareFutureLegRoster(oppOtherRawSleeper, slots);
+      oppWasAutoFilled = true;
+    }
+
+    // If optimizing a future leg (e.g. Week 15/16/17), use our own prepared roster override so unset slots evaluate cleanly
+    const myActiveOverride = activeLegStatus === 'upcoming' ? myActiveRaw : null;
+
+    const optRes = runSimulationLineupOptimizer(activeState, rid, {
+      ...opts,
+      playoffContext: {
+        round: playoffState.activeRound,
+        week1: playoffState.week1,
+        week2: playoffState.week2,
+        activeLegNum,
+        activeLegWeek,
+        otherLegWeek,
+        activeLegStatus,
+        otherLegStatus,
+        seriesLabel: matchedSeries.label,
+        oppRosterId: oppSeriesTeam.rosterId,
+        oppActiveRosterOverride: oppActiveOverride,
+        myActiveRosterOverride: myActiveOverride,
+        otherLegMyRoster: myOtherLeg,
+        otherLegOppRoster: oppOtherOverride,
+        oppWasAutoFilled
+      }
+    });
+
+    if (!optRes) return null;
+
+    const myOtherProj = Number((myOtherLeg?.improvedTotalProj || myOtherLeg?.currentPts || 0).toFixed(2));
+    const oppOtherProj = Number((oppOtherOverride?.improvedTotalProj || oppOtherOverride?.currentPts || 0).toFixed(2));
+    const myOtherAct = Number((myOtherLeg?.currentPts || 0).toFixed(2));
+    const oppOtherAct = Number((oppOtherOverride?.currentPts || 0).toFixed(2));
+    const oppActiveProj = Number((oppActiveOverride?.improvedTotalProj || 0).toFixed(2));
+    const oppActiveAct = Number((oppActiveOverride?.currentPts || 0).toFixed(2));
+
+    optRes.playoffMeta = {
+      isPlayoffMode: true,
+      inPlayoffSeries,
+      round: playoffState.activeRound,
+      roundName: playoffState.roundName,
+      seriesId: matchedSeries.seriesId,
+      seriesLabel: matchedSeries.label,
+      isProjectedPreview: Boolean(matchedSeries.isProjectedPreview),
+      week1: playoffState.week1,
+      week2: playoffState.week2,
+      activeLegNum,
+      activeLegWeek,
+      otherLegWeek,
+      activeLegStatus,
+      otherLegStatus,
+      mySeed: mySeriesTeam.seed || null,
+      oppSeed: oppSeriesTeam.seed || null,
+      oppRosterId: oppSeriesTeam.rosterId,
+      oppTeamName: oppSeriesTeam.teamName,
+      oppActiveProj,
+      oppActiveAct,
+      oppEmptyCount,
+      oppOtherEmptyCount,
+      oppWasAutoFilled,
+      myOtherLegProj: myOtherProj,
+      oppOtherLegProj: oppOtherProj,
+      myOtherLegActual: myOtherAct,
+      oppOtherLegActual: oppOtherAct,
+      otherLegNetDiff: Number((myOtherProj - oppOtherProj).toFixed(2)),
+      combinedProjCurrent: Number((optRes.currentSetMetrics.expectedPts + myOtherProj).toFixed(2)),
+      combinedProjOptimal: Number((optRes.optimalCandidate.metrics.expectedPts + myOtherProj).toFixed(2)),
+      combinedProjOpp: Number((oppActiveProj + oppOtherProj).toFixed(2)),
+      combinedLiveMe: Number(((myActiveRaw?.currentPts || 0) + myOtherAct).toFixed(2)),
+      combinedLiveOpp: Number((oppActiveAct + oppOtherAct).toFixed(2)),
+      championshipOdds: playoffState.championshipOdds || []
+    };
+
+    return optRes;
   }
 
   return {
@@ -6736,6 +7060,7 @@
     getLeagueLiveState,
     getPlayoffTwoWeekState,
     simulateTwoWeekH2HSeries,
+    runPlayoffTwoWeekLineupOptimizer,
     getPregameHistoricalWeekState,
     runHistoricalBacktest,
     runRestOfSeasonSimulation,
