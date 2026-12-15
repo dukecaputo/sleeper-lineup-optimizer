@@ -4798,6 +4798,7 @@
         week: activeWeek,
         currentNflWeek,
         playoffWeekStart: league.settings?.playoff_week_start || 14,
+        playoffType: league.settings?.playoff_type ?? 0,
         totalRosters: league.total_rosters,
         leagueAverageMatch: Boolean(league.settings?.league_average_match),
         divisions: {
@@ -5026,6 +5027,7 @@
         week: activeWeek,
         currentNflWeek,
         playoffWeekStart: league.settings?.playoff_week_start || 14,
+        playoffType: league.settings?.playoff_type ?? 0,
         totalRosters: league.total_rosters,
         leagueAverageMatch: Boolean(league.settings?.league_average_match),
         divisions: {
@@ -6711,6 +6713,8 @@
       seedByRosterId.set(Number(wbSemisForSeeds[1].t2), 3);
     }
 
+    const isToiletBowl = (stateW1?.league?.playoffType ?? 0) === 0;
+
     const buildSeriesForMatch = (entry, bracketType, idxLabel) => {
       const idA = entry.t1 ? Number(entry.t1) : null;
       const idB = entry.t2 ? Number(entry.t2) : null;
@@ -6721,12 +6725,21 @@
       const rB2 = rMapW2.get(idB);
       if (!rA1 || !rB1 || !rA2 || !rB2) return null;
 
-      const sim = simulateTwoWeekH2HSeries(rA1, rB1, rA2, rB2, 10000, 20260000 + week1 * 100 + entry.m);
+      const sim = simulateTwoWeekH2HSeries(rA1, rB1, rA2, rB2, 10000, 20260000 + week1 * 100 + entry.m + (bracketType === 'losers' ? 50 : 0));
       sim.teamA.seed = seedByRosterId.get(idA) || null;
       sim.teamB.seed = seedByRosterId.get(idB) || null;
+      const isTbMatch = bracketType === 'losers' && isToiletBowl;
+      if (isTbMatch) {
+        sim.teamA.escapeProb = sim.teamA.seriesWinProb;
+        sim.teamB.escapeProb = sim.teamB.seriesWinProb;
+        sim.teamA.toiletAdvanceProb = Number((1 - sim.teamA.seriesWinProb).toFixed(4));
+        sim.teamB.toiletAdvanceProb = Number((1 - sim.teamB.seriesWinProb).toFixed(4));
+      }
       return {
         seriesId: `${bracketType}_r${activeRound}_m${entry.m}`,
         bracketType,
+        isToiletBowl: isTbMatch,
+        isToiletElimination: isTbMatch && (activeRound === 1 || entry.p === 1),
         round: activeRound,
         matchNum: entry.m,
         place: entry.p || null,
@@ -6747,8 +6760,14 @@
         if (entry.p === 3) return '3rd Place Match';
         return `Playoff Match ${entry.m}`;
       }
+      if (isToiletBowl) {
+        if (activeRound === 1) return `Toilet Bowl Semi ${entry.m}`;
+        if (entry.p === 1) return 'Toilet Bowl Final (Last Place)';
+        if (entry.p === 3) return '7th / 8th Place (Escaped)';
+        return `Toilet Bowl Match ${entry.m}`;
+      }
       if (activeRound === 1) return `Consolation Semi ${entry.m}`;
-      if (entry.p === 1) return 'Toilet Bowl Final';
+      if (entry.p === 1) return 'Consolation Final';
       return `Consolation Match ${entry.m}`;
     };
 
@@ -6762,119 +6781,239 @@
       .map((e) => buildSeriesForMatch(e, 'losers', roundLabel(e, 'losers')))
       .filter(Boolean);
 
-    // Compute exact 4-Team Championship Odds & Possible Finals Matchups (using actual Week 16 + Week 17 projections!)
+    // Compute exact 4-Team Championship Odds & 4-Team Toilet Bowl ("Last Place") Odds (reusing Wks 16 & 17 once!)
     let championshipOdds = [];
     let possibleFinalsMatchups = [];
     let finalsProjectedPreviewSeries = [];
+    let toiletBowlOdds = [];
+    let possibleToiletFinalsMatchups = [];
+    let toiletFinalsProjectedPreviewSeries = [];
 
     const sfEntries = (winnersBracket || []).filter((e) => Number(e.r) === 1 && e.t1 && e.t2);
-    if (sfEntries.length === 2) {
-      // Load Weeks 16 & 17 if we're currently in Round 1, or reuse stateW1/stateW2 if we're already in Round 2!
+    const tbSfEntries = (losersBracket || []).filter((e) => Number(e.r) === 1 && e.t1 && e.t2);
+
+    if (sfEntries.length === 2 || tbSfEntries.length === 2) {
+      // Load Weeks 16 & 17 once (or reuse stateW1/stateW2 if already in Round 2)
       const [s16, s17] = activeRound === 2
         ? [stateW1, stateW2]
         : await Promise.all([loadWeek(16), loadWeek(17)]);
       const rMap16 = buildRosterMapForLeg(s16, 16);
       const rMap17 = buildRosterMapForLeg(s17, 17);
 
-      // Get Round 1 (Semis) win probs — either live from `winnersSeries` (if Round 1), locked winners, or simulated from Wks 14-15 if previewing Round 2 early
-      let sf1, sf2;
-      if (activeRound === 1 && winnersSeries.length === 2) {
-        sf1 = winnersSeries[0];
-        sf2 = winnersSeries[1];
-      } else {
-        const needsR1Sim = sfEntries.some((e) => !e.w);
-        let rMap14 = null, rMap15 = null;
-        if (needsR1Sim) {
-          const [s14, s15] = await Promise.all([loadWeek(14), loadWeek(15)]);
-          rMap14 = buildRosterMapForLeg(s14, 14);
-          rMap15 = buildRosterMapForLeg(s15, 15);
-        }
-        const makeSemi = (e) => {
-          const idA = Number(e.t1);
-          const idB = Number(e.t2);
-          if (e.w) {
-            const pA = Number(e.w) === idA ? 1 : 0;
-            return {
-              teamA: { ...(rMap16.get(idA) || { rosterId: idA }), rosterId: idA, seed: seedByRosterId.get(idA), seriesWinProb: pA, seriesLivePts: 0, seriesProjImp: 0 },
-              teamB: { ...(rMap16.get(idB) || { rosterId: idB }), rosterId: idB, seed: seedByRosterId.get(idB), seriesWinProb: 1 - pA, seriesLivePts: 0, seriesProjImp: 0 }
-            };
-          }
-          if (rMap14 && rMap15 && rMap14.get(idA) && rMap14.get(idB) && rMap15.get(idA) && rMap15.get(idB)) {
-            return simulateTwoWeekH2HSeries(rMap14.get(idA), rMap14.get(idB), rMap15.get(idA), rMap15.get(idB), 5000, 20261415 + e.m);
-          }
+      // Lazily load Weeks 14 & 15 once if previewing Round 2 while Round 1 winners are not locked yet
+      const needsR1SimAny =
+        activeRound !== 1 &&
+        (sfEntries.some((e) => !e.w) || tbSfEntries.some((e) => !e.w));
+      let rMap14 = null, rMap15 = null;
+      if (needsR1SimAny) {
+        const [s14, s15] = await Promise.all([loadWeek(14), loadWeek(15)]);
+        rMap14 = buildRosterMapForLeg(s14, 14);
+        rMap15 = buildRosterMapForLeg(s15, 15);
+      }
+
+      const buildSemiForOdds = (e, seedSalt, isLosersTb = false) => {
+        const idA = Number(e.t1);
+        const idB = Number(e.t2);
+        if (e.w) {
+          // Note: In Sleeper Toilet Bowl (playoff_type=0), e.w is the LOWER scorer who ADVANCES toward last place!
+          const advA = Number(e.w) === idA ? 1 : 0;
+          const winScoreProbA = isLosersTb ? (1 - advA) : advA;
           return {
-            teamA: { ...(rMap16.get(idA) || { rosterId: idA }), rosterId: idA, seed: seedByRosterId.get(idA), seriesWinProb: 0.5, seriesLivePts: 0, seriesProjImp: 0 },
-            teamB: { ...(rMap16.get(idB) || { rosterId: idB }), rosterId: idB, seed: seedByRosterId.get(idB), seriesWinProb: 0.5, seriesLivePts: 0, seriesProjImp: 0 }
+            teamA: { ...(rMap16.get(idA) || { rosterId: idA }), rosterId: idA, seed: seedByRosterId.get(idA), seriesWinProb: winScoreProbA, seriesLivePts: 0, seriesProjImp: 0 },
+            teamB: { ...(rMap16.get(idB) || { rosterId: idB }), rosterId: idB, seed: seedByRosterId.get(idB), seriesWinProb: 1 - winScoreProbA, seriesLivePts: 0, seriesProjImp: 0 }
           };
+        }
+        if (rMap14 && rMap15 && rMap14.get(idA) && rMap14.get(idB) && rMap15.get(idA) && rMap15.get(idB)) {
+          return simulateTwoWeekH2HSeries(rMap14.get(idA), rMap14.get(idB), rMap15.get(idA), rMap15.get(idB), 5000, seedSalt + e.m);
+        }
+        return {
+          teamA: { ...(rMap16.get(idA) || { rosterId: idA }), rosterId: idA, seed: seedByRosterId.get(idA), seriesWinProb: 0.5, seriesLivePts: 0, seriesProjImp: 0 },
+          teamB: { ...(rMap16.get(idB) || { rosterId: idB }), rosterId: idB, seed: seedByRosterId.get(idB), seriesWinProb: 0.5, seriesLivePts: 0, seriesProjImp: 0 }
         };
-        sf1 = makeSemi(sfEntries[0]);
-        sf2 = makeSemi(sfEntries[1]);
-      }
+      };
 
-      const sf1Teams = [sf1.teamA, sf1.teamB];
-      const sf2Teams = [sf2.teamA, sf2.teamB];
-      const titleProbById = new Map();
-      for (const t of [...sf1Teams, ...sf2Teams]) titleProbById.set(t.rosterId, 0);
-
-      for (const tA of sf1Teams) {
-        for (const tB of sf2Teams) {
-          const rA16 = rMap16.get(tA.rosterId);
-          const rB16 = rMap16.get(tB.rosterId);
-          const rA17 = rMap17.get(tA.rosterId);
-          const rB17 = rMap17.get(tB.rosterId);
-          if (!rA16 || !rB16 || !rA17 || !rB17) continue;
-
-          const finSim = simulateTwoWeekH2HSeries(rA16, rB16, rA17, rB17, 6000, 20261617 + tA.rosterId * 31 + tB.rosterId);
-          finSim.teamA.seed = seedByRosterId.get(tA.rosterId) || null;
-          finSim.teamB.seed = seedByRosterId.get(tB.rosterId) || null;
-          const matchupProb = Number((tA.seriesWinProb * tB.seriesWinProb).toFixed(4));
-
-          titleProbById.set(tA.rosterId, titleProbById.get(tA.rosterId) + matchupProb * finSim.teamA.seriesWinProb);
-          titleProbById.set(tB.rosterId, titleProbById.get(tB.rosterId) + matchupProb * finSim.teamB.seriesWinProb);
-
-          possibleFinalsMatchups.push({
-            seriesId: `preview_fin_${tA.rosterId}_vs_${tB.rosterId}`,
-            bracketType: 'winners',
-            round: 2,
-            place: 1,
-            isProjectedPreview: true,
-            matchupProb,
-            label: `Projected Final (${(matchupProb * 100).toFixed(1)}% likely)`,
-            week1: 16,
-            week2: 17,
-            leg1Status: 16 < currentNflWeek ? 'complete' : (16 === currentNflWeek ? 'live' : 'upcoming'),
-            leg2Status: 17 < currentNflWeek ? 'complete' : (17 === currentNflWeek ? 'live' : 'upcoming'),
-            ...finSim
-          });
+      // A. WINNERS BRACKET — 4-Team Championship Odds & Projected Finals Preview
+      if (sfEntries.length === 2) {
+        let sf1, sf2;
+        if (activeRound === 1 && winnersSeries.length === 2) {
+          sf1 = winnersSeries[0];
+          sf2 = winnersSeries[1];
+        } else {
+          sf1 = buildSemiForOdds(sfEntries[0], 20261415, false);
+          sf2 = buildSemiForOdds(sfEntries[1], 20261415, false);
         }
-      }
 
-      possibleFinalsMatchups.sort((a, b) => b.matchupProb - a.matchupProb);
-      if (activeRound === 2 && !winnersSeries.length && possibleFinalsMatchups.length) {
-        finalsProjectedPreviewSeries = possibleFinalsMatchups;
-      }
+        const sf1Teams = [sf1.teamA, sf1.teamB];
+        const sf2Teams = [sf2.teamA, sf2.teamB];
+        const titleProbById = new Map();
+        for (const t of [...sf1Teams, ...sf2Teams]) titleProbById.set(t.rosterId, 0);
 
-      // If we are officially in Round 2 (Championship locked), read exact title odds from `winnersSeries` Championship match!
-      if (activeRound === 2 && winnersSeries.length) {
-        const champMatch = winnersSeries.find((s) => s.place === 1) || winnersSeries[0];
-        if (champMatch) {
-          for (const id of titleProbById.keys()) titleProbById.set(id, 0);
-          titleProbById.set(champMatch.teamA.rosterId, champMatch.teamA.seriesWinProb);
-          titleProbById.set(champMatch.teamB.rosterId, champMatch.teamB.seriesWinProb);
+        for (const tA of sf1Teams) {
+          for (const tB of sf2Teams) {
+            const rA16 = rMap16.get(tA.rosterId);
+            const rB16 = rMap16.get(tB.rosterId);
+            const rA17 = rMap17.get(tA.rosterId);
+            const rB17 = rMap17.get(tB.rosterId);
+            if (!rA16 || !rB16 || !rA17 || !rB17) continue;
+
+            const finSim = simulateTwoWeekH2HSeries(rA16, rB16, rA17, rB17, 6000, 20261617 + tA.rosterId * 31 + tB.rosterId);
+            finSim.teamA.seed = seedByRosterId.get(tA.rosterId) || null;
+            finSim.teamB.seed = seedByRosterId.get(tB.rosterId) || null;
+            const matchupProb = Number((tA.seriesWinProb * tB.seriesWinProb).toFixed(4));
+
+            titleProbById.set(tA.rosterId, titleProbById.get(tA.rosterId) + matchupProb * finSim.teamA.seriesWinProb);
+            titleProbById.set(tB.rosterId, titleProbById.get(tB.rosterId) + matchupProb * finSim.teamB.seriesWinProb);
+
+            possibleFinalsMatchups.push({
+              seriesId: `preview_fin_${tA.rosterId}_vs_${tB.rosterId}`,
+              bracketType: 'winners',
+              isToiletBowl: false,
+              isToiletElimination: false,
+              round: 2,
+              place: 1,
+              isProjectedPreview: true,
+              matchupProb,
+              label: `Projected Final (${(matchupProb * 100).toFixed(1)}% likely)`,
+              week1: 16,
+              week2: 17,
+              leg1Status: 16 < currentNflWeek ? 'complete' : (16 === currentNflWeek ? 'live' : 'upcoming'),
+              leg2Status: 17 < currentNflWeek ? 'complete' : (17 === currentNflWeek ? 'live' : 'upcoming'),
+              ...finSim
+            });
+          }
         }
+
+        possibleFinalsMatchups.sort((a, b) => b.matchupProb - a.matchupProb);
+        if (activeRound === 2 && !winnersSeries.length && possibleFinalsMatchups.length) {
+          finalsProjectedPreviewSeries = possibleFinalsMatchups;
+        }
+
+        // If officially in Round 2 (Championship locked), read exact title odds from `winnersSeries` Championship match
+        if (activeRound === 2 && winnersSeries.length) {
+          const champMatch = winnersSeries.find((s) => s.place === 1) || winnersSeries[0];
+          if (champMatch) {
+            for (const id of titleProbById.keys()) titleProbById.set(id, 0);
+            titleProbById.set(champMatch.teamA.rosterId, champMatch.teamA.seriesWinProb);
+            titleProbById.set(champMatch.teamB.rosterId, champMatch.teamB.seriesWinProb);
+          }
+        }
+
+        championshipOdds = [...sf1Teams, ...sf2Teams].map((t) => ({
+          rosterId: t.rosterId,
+          seed: seedByRosterId.get(t.rosterId) || null,
+          teamName: t.teamName,
+          ownerName: t.ownerName,
+          avatarUrl: t.avatarUrl,
+          semiWinProb: t.seriesWinProb,
+          titleProb: Number((titleProbById.get(t.rosterId) || 0).toFixed(4)),
+          seriesLivePts: t.seriesLivePts,
+          seriesProjImp: t.seriesProjImp
+        })).sort((a, b) => b.titleProb - a.titleProb || b.semiWinProb - a.semiWinProb);
       }
 
-      championshipOdds = [...sf1Teams, ...sf2Teams].map((t) => ({
-        rosterId: t.rosterId,
-        seed: seedByRosterId.get(t.rosterId) || null,
-        teamName: t.teamName,
-        ownerName: t.ownerName,
-        avatarUrl: t.avatarUrl,
-        semiWinProb: t.seriesWinProb,
-        titleProb: Number((titleProbById.get(t.rosterId) || 0).toFixed(4)),
-        seriesLivePts: t.seriesLivePts,
-        seriesProjImp: t.seriesProjImp
-      })).sort((a, b) => b.titleProb - a.titleProb || b.semiWinProb - a.semiWinProb);
+      // B. TOILET BOWL (LOSERS BRACKET) — 4-Team Last-Place Odds & Projected Toilet Bowl Finals Preview
+      // In Sleeper Toilet Bowl (playoff_type === 0), the LOWER 2-week score advances to the Toilet Bowl Final (m:3, p:1)
+      // and the LOWER 2-week score in the Toilet Bowl Final finishes Dead Last (#10 / Toilet Bowl Loser).
+      if (tbSfEntries.length === 2) {
+        let tb1, tb2;
+        if (activeRound === 1 && losersSeries.length === 2) {
+          tb1 = losersSeries[0];
+          tb2 = losersSeries[1];
+        } else {
+          tb1 = buildSemiForOdds(tbSfEntries[0], 20262415, isToiletBowl);
+          tb2 = buildSemiForOdds(tbSfEntries[1], 20262415, isToiletBowl);
+        }
+
+        const tb1Teams = [tb1.teamA, tb1.teamB];
+        const tb2Teams = [tb2.teamA, tb2.teamB];
+        const lastPlaceProbById = new Map();
+        for (const t of [...tb1Teams, ...tb2Teams]) lastPlaceProbById.set(t.rosterId, 0);
+
+        for (const tA of tb1Teams) {
+          for (const tB of tb2Teams) {
+            const rA16 = rMap16.get(tA.rosterId);
+            const rB16 = rMap16.get(tB.rosterId);
+            const rA17 = rMap17.get(tA.rosterId);
+            const rB17 = rMap17.get(tB.rosterId);
+            if (!rA16 || !rB16 || !rA17 || !rB17) continue;
+
+            const tbFinSim = simulateTwoWeekH2HSeries(rA16, rB16, rA17, rB17, 6000, 20262617 + tA.rosterId * 37 + tB.rosterId);
+            tbFinSim.teamA.seed = seedByRosterId.get(tA.rosterId) || null;
+            tbFinSim.teamB.seed = seedByRosterId.get(tB.rosterId) || null;
+            if (isToiletBowl) {
+              tbFinSim.teamA.escapeProb = tbFinSim.teamA.seriesWinProb;
+              tbFinSim.teamB.escapeProb = tbFinSim.teamB.seriesWinProb;
+              tbFinSim.teamA.toiletAdvanceProb = Number((1 - tbFinSim.teamA.seriesWinProb).toFixed(4));
+              tbFinSim.teamB.toiletAdvanceProb = Number((1 - tbFinSim.teamB.seriesWinProb).toFixed(4));
+            }
+
+            // For Toilet Bowl (loser advances), team enters Toilet Final with prob (1 - seriesWinProb)
+            const advProbA = isToiletBowl ? (1 - tA.seriesWinProb) : tA.seriesWinProb;
+            const advProbB = isToiletBowl ? (1 - tB.seriesWinProb) : tB.seriesWinProb;
+            const matchupProb = Number((advProbA * advProbB).toFixed(4));
+
+            // And finishes Dead Last (loses the Toilet Bowl Final) with prob (1 - finWinProb)
+            const loseFinalA = isToiletBowl ? (1 - tbFinSim.teamA.seriesWinProb) : tbFinSim.teamA.seriesWinProb;
+            const loseFinalB = isToiletBowl ? (1 - tbFinSim.teamB.seriesWinProb) : tbFinSim.teamB.seriesWinProb;
+
+            lastPlaceProbById.set(tA.rosterId, lastPlaceProbById.get(tA.rosterId) + matchupProb * loseFinalA);
+            lastPlaceProbById.set(tB.rosterId, lastPlaceProbById.get(tB.rosterId) + matchupProb * loseFinalB);
+
+            possibleToiletFinalsMatchups.push({
+              seriesId: `preview_tb_${tA.rosterId}_vs_${tB.rosterId}`,
+              bracketType: 'losers',
+              isToiletBowl,
+              isToiletElimination: isToiletBowl,
+              round: 2,
+              place: 1,
+              isProjectedPreview: true,
+              matchupProb,
+              label: isToiletBowl
+                ? `Projected Toilet Bowl Final (${(matchupProb * 100).toFixed(1)}% likely)`
+                : `Projected Consolation Final (${(matchupProb * 100).toFixed(1)}% likely)`,
+              week1: 16,
+              week2: 17,
+              leg1Status: 16 < currentNflWeek ? 'complete' : (16 === currentNflWeek ? 'live' : 'upcoming'),
+              leg2Status: 17 < currentNflWeek ? 'complete' : (17 === currentNflWeek ? 'live' : 'upcoming'),
+              ...tbFinSim
+            });
+          }
+        }
+
+        possibleToiletFinalsMatchups.sort((a, b) => b.matchupProb - a.matchupProb);
+        if (activeRound === 2 && !losersSeries.length && possibleToiletFinalsMatchups.length) {
+          toiletFinalsProjectedPreviewSeries = possibleToiletFinalsMatchups;
+        }
+
+        // If officially in Round 2 (Toilet Bowl Final locked), read exact last-place odds from place === 1 Toilet Final
+        if (activeRound === 2 && losersSeries.length) {
+          const tbFinalMatch = losersSeries.find((s) => s.place === 1) || losersSeries[0];
+          if (tbFinalMatch) {
+            for (const id of lastPlaceProbById.keys()) lastPlaceProbById.set(id, 0);
+            const loseA = isToiletBowl ? (1 - tbFinalMatch.teamA.seriesWinProb) : tbFinalMatch.teamA.seriesWinProb;
+            const loseB = isToiletBowl ? (1 - tbFinalMatch.teamB.seriesWinProb) : tbFinalMatch.teamB.seriesWinProb;
+            lastPlaceProbById.set(tbFinalMatch.teamA.rosterId, loseA);
+            lastPlaceProbById.set(tbFinalMatch.teamB.rosterId, loseB);
+          }
+        }
+
+        toiletBowlOdds = [...tb1Teams, ...tb2Teams].map((t) => {
+          const escapeProb = t.seriesWinProb;
+          const toiletFinalProb = isToiletBowl ? Number((1 - escapeProb).toFixed(4)) : escapeProb;
+          return {
+            rosterId: t.rosterId,
+            seed: seedByRosterId.get(t.rosterId) || null,
+            teamName: t.teamName,
+            ownerName: t.ownerName,
+            avatarUrl: t.avatarUrl,
+            escapeProb,
+            toiletFinalProb,
+            lastPlaceProb: Number((lastPlaceProbById.get(t.rosterId) || 0).toFixed(4)),
+            seriesLivePts: t.seriesLivePts,
+            seriesProjImp: t.seriesProjImp
+          };
+        }).sort((a, b) => b.lastPlaceProb - a.lastPlaceProb || b.toiletFinalProb - a.toiletFinalProb);
+      }
     }
 
     return {
@@ -6883,6 +7022,7 @@
       currentNflWeek,
       activeRound,
       roundName: activeRound === 1 ? 'Semifinals (Weeks 14–15)' : 'Championship & 3rd Place (Weeks 16–17)',
+      isToiletBowl,
       week1,
       week2,
       leg1Status,
@@ -6893,6 +7033,9 @@
       finalsProjectedPreviewSeries,
       possibleFinalsMatchups,
       championshipOdds,
+      toiletFinalsProjectedPreviewSeries,
+      possibleToiletFinalsMatchups,
+      toiletBowlOdds,
       nflGamesLeg1: stateW1?.nflGames || [],
       nflGamesLeg2: stateW2?.nflGames || [],
       stateW1,
@@ -6920,7 +7063,8 @@
     const allSeries = [
       ...(playoffState.winnersSeries || []),
       ...(playoffState.finalsProjectedPreviewSeries || []),
-      ...(playoffState.losersSeries || [])
+      ...(playoffState.losersSeries || []),
+      ...(playoffState.toiletFinalsProjectedPreviewSeries || [])
     ];
 
     // Find targetRosterId's playoff series (or if not in bracket, pick primary series & warn cleanly)

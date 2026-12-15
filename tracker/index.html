@@ -8,7 +8,7 @@
   <meta http-equiv="Expires" content="0" />
   <title>FORTEBALL FANTASYCAST — Live Matchup & Median Tracker</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="./engine.js?v=20261213_playoffs2wk_v1"></script>
+  <script src="./engine.js?v=20261214_toiletbowl_v1"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Oswald:wght@600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap');
 
@@ -390,13 +390,13 @@
     </div>
   </section>
 
-  <!-- TOP PLAYOFF SUMMARY BANNER: 2-WEEK CUMULATIVE H2H PLAYOFFS (NO MEDIANS) -->
+  <!-- TOP PLAYOFF SUMMARY BANNER: 2-WEEK CUMULATIVE H2H PLAYOFFS & TOILET BOWL (NO MEDIANS) -->
   <section id="playoffs-top-banner" class="hidden max-w-[1600px] w-full mx-auto px-2 sm:px-5 pt-1.5 sm:pt-3">
-    <div class="fc-metal-card rounded p-2 sm:p-3 border-t-2 !border-t-[#e8c500]">
+    <div id="playoffs-top-banner-card" class="fc-metal-card rounded p-2 sm:p-3 border-t-2 !border-t-[#e8c500]">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <!-- Left: Playoff Round Pivot (Wks 14-15 Semis vs Wks 16-17 Finals) -->
+        <!-- Left: Playoff Round Pivot + Championship / Toilet Bowl Switcher -->
         <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-          <span class="px-1.5 py-0.5 rounded-xs bg-[#e8c500] text-black text-[9.5px] sm:text-[10.5px] font-black uppercase tracking-wider shrink-0">
+          <span id="po-mode-badge" class="px-1.5 py-0.5 rounded-xs bg-[#e8c500] text-black text-[9.5px] sm:text-[10.5px] font-black uppercase tracking-wider shrink-0">
             🏆 2-Wk H2H • No Medians
           </span>
           <div class="inline-flex rounded overflow-hidden border border-[#3a424d]">
@@ -407,14 +407,22 @@
               Finals (Wks 16–17)
             </button>
           </div>
+          <div class="inline-flex rounded overflow-hidden border border-[#3a424d]">
+            <button onclick="selectPlayoffBracket('winners')" id="po-bracket-btn-winners" class="px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-extrabold bg-[#b89b00] text-black whitespace-nowrap">
+              🏆 Playoffs
+            </button>
+            <button onclick="selectPlayoffBracket('toilet')" id="po-bracket-btn-toilet" class="px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-bold bg-[#1e2126] text-[#cbd5e1] border-l border-[#3a424d] whitespace-nowrap">
+              🚽 Toilet Bowl
+            </button>
+          </div>
           <button onclick="togglePlayoffAutoFill()" id="po-autofill-btn" class="hidden px-2 py-1 rounded text-[10px] font-bold bg-[#2a2107] border border-[#e8c500]/65 text-[#ffe600] hover:bg-black/60">
             ⚡ Auto-Fill Empty Starters: OFF
           </button>
         </div>
 
-        <!-- Right: 4-Team Live Championship Odds Strip -->
+        <!-- Right: 4-Team Live Championship Odds or Toilet Bowl Last-Place Odds Strip -->
         <div id="playoffs-title-odds-strip" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
-          <span class="text-[10px] text-[#9ca3af]">Calculating 2-week championship odds...</span>
+          <span class="text-[10px] text-[#9ca3af]">Calculating 2-week bracket odds...</span>
         </div>
       </div>
     </div>
@@ -447,12 +455,17 @@
       </div>
     </div>
 
-    <!-- TAB 1.5: 2-WEEK PLAYOFFS TRACKER (WEEKS 14-15 SEMIS & WEEKS 16-17 CHAMPIONSHIP — PURE H2H, NO MEDIANS) -->
+    <!-- TAB 1.5: 2-WEEK PLAYOFFS & TOILET BOWL TRACKER (WEEKS 14-15 & WEEKS 16-17 — PURE H2H, NO MEDIANS) -->
     <div id="tab-content-playoffs" class="hidden space-y-2.5 sm:space-y-3.5">
+      <!-- Mobile-Only Horizontal Playoff + Toilet Bowl Matchup Switcher -->
+      <div class="lg:hidden bg-[#0c0e10] border border-[#2a2e33] rounded px-2 py-1.5 shadow-lg">
+        <div id="playoffs-mobile-series-strip" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
+      </div>
+
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-2.5 sm:gap-4 items-start">
-        <!-- Left 4 Cols: Championship Bracket Series Cards + Collapsible Consolation Bracket -->
-        <div class="lg:col-span-4 space-y-2.5">
-          <div class="fc-metal-card rounded p-2.5 shadow-xl">
+        <!-- Left 4 Cols: Championship Bracket + Toilet Bowl Bracket (Both Visible!) -->
+        <div class="lg:col-span-4 space-y-2.5 order-2 lg:order-1">
+          <div class="fc-metal-card rounded p-2.5 shadow-xl border-t-2 !border-t-[#e8c500]">
             <div class="flex items-center justify-between pb-1.5 mb-2 border-b border-white/10">
               <h2 id="po-bracket-heading" class="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#ffe600]">
                 🏆 Semifinals (Wks 14–15 Combined)
@@ -464,21 +477,24 @@
             </div>
           </div>
 
-          <!-- Optional Consolation / Toilet Bowl Bracket -->
-          <div id="playoffs-consolation-wrap" class="fc-metal-card rounded p-2.5 shadow-xl">
-            <button onclick="toggleConsolationBracket()" class="w-full flex items-center justify-between text-xs font-extrabold uppercase tracking-wider text-[#cbd5e1] hover:text-white">
-              <span id="po-consolation-label">Consolation Bracket (2-Wk H2H)</span>
-              <span id="po-consolation-chevron" class="text-[#ffe600]">Show ▾</span>
+          <!-- Toilet Bowl / Consolation Bracket (Expanded by Default!) -->
+          <div id="playoffs-consolation-wrap" class="fc-metal-card rounded p-2.5 shadow-xl border-t-2 !border-t-[#f59e0b]">
+            <button onclick="toggleConsolationBracket()" class="w-full flex items-center justify-between text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#fbbf24] hover:text-white gap-2">
+              <span id="po-consolation-label" class="text-left">🚽 Toilet Bowl (Wks 14–15)</span>
+              <span class="flex items-center gap-1.5 shrink-0">
+                <span id="po-toilet-rule-pill" class="px-1.5 py-0.5 rounded-xs bg-rose-950/90 border border-rose-500/60 text-rose-300 text-[9px] font-black uppercase">Loser Advances</span>
+                <span id="po-consolation-chevron" class="text-[#fbbf24] text-[10px]">Hide ▴</span>
+              </span>
             </button>
-            <div id="playoffs-losers-cards" class="hidden mt-2 pt-2 border-t border-white/10 space-y-2"></div>
+            <div id="playoffs-losers-cards" class="mt-2 pt-2 border-t border-white/10 space-y-2"></div>
           </div>
         </div>
 
         <!-- Right 8 Cols: Selected 2-Week Combined Series Deep-Dive & Leg-by-Leg Lineups -->
-        <div class="lg:col-span-8">
+        <div class="lg:col-span-8 order-1 lg:order-2">
           <div id="playoffs-series-detail" class="fc-turf-panel rounded shadow-xl overflow-hidden">
             <div class="p-8 text-center text-[#bbf7d0] text-sm font-bold">
-              Loading 2-week combined playoff series &amp; 10,000-trial H2H simulation...
+              Loading 2-week combined playoff &amp; toilet bowl series (10,000-trial H2H simulation)...
             </div>
           </div>
         </div>
@@ -690,13 +706,14 @@
     // Track previous scores to highlight live score updates
     let previousScores = {};
 
-    // 2-Week Playoff Master Tab State (Wks 14-15 Semis & Wks 16-17 Championship — Pure H2H, NO Medians)
+    // 2-Week Playoff & Toilet Bowl Master Tab State (Wks 14-15 Semis & Wks 16-17 Finals — Pure H2H, NO Medians)
     let playoffState = null;
     let playoffLoading = false;
     let selectedPlayoffRound = null;       // null = auto (1 for Wks <=15, 2 for Wks >=16)
+    let selectedPlayoffBracket = urlParams.get('bracket') === 'toilet' ? 'toilet' : 'winners'; // 'winners' | 'toilet'
     let selectedPlayoffSeriesId = null;
     let selectedPlayoffLeg = 1;            // 1 = Week 14/16, 2 = Week 15/17
-    let showConsolationBracket = false;
+    let showConsolationBracket = true;     // Toilet Bowl expanded by default!
     let playoffAutoFillUnset = false;
     let playoffShowBench = false;
 
@@ -778,9 +795,56 @@
       loadPlayoffState(false);
     }
 
+    function selectPlayoffBracket(bracketName) {
+      selectedPlayoffBracket = bracketName === 'toilet' ? 'toilet' : 'winners';
+      if (selectedPlayoffBracket === 'toilet') {
+        showConsolationBracket = true;
+      }
+      if (playoffState) {
+        const primarySeries = (playoffState.winnersSeries && playoffState.winnersSeries.length)
+          ? playoffState.winnersSeries
+          : (playoffState.finalsProjectedPreviewSeries || []);
+        const toiletSeries = (playoffState.losersSeries && playoffState.losersSeries.length)
+          ? playoffState.losersSeries
+          : (playoffState.toiletFinalsProjectedPreviewSeries || []);
+        const targetList = selectedPlayoffBracket === 'toilet' ? toiletSeries : primarySeries;
+        if (targetList.length && !targetList.some((s) => s.seriesId === selectedPlayoffSeriesId)) {
+          const pref = selectedPlayoffBracket === 'winners'
+            ? (targetList.find((s) => s.teamA.rosterId === 3 || s.teamB.rosterId === 3) || targetList[0])
+            : targetList[0];
+          selectedPlayoffSeriesId = pref?.seriesId || selectedPlayoffSeriesId;
+        }
+        renderPlayoffsTab(playoffState);
+      }
+    }
+
+    function selectPlayoffTeamSeries(rosterId, bracketHint) {
+      if (!playoffState) return;
+      const rid = Number(rosterId);
+      const primarySeries = (playoffState.winnersSeries && playoffState.winnersSeries.length)
+        ? playoffState.winnersSeries
+        : (playoffState.finalsProjectedPreviewSeries || []);
+      const toiletSeries = (playoffState.losersSeries && playoffState.losersSeries.length)
+        ? playoffState.losersSeries
+        : (playoffState.toiletFinalsProjectedPreviewSeries || []);
+      const pool = bracketHint === 'toilet' ? toiletSeries : primarySeries;
+      const match = pool.find((s) => Number(s.teamA.rosterId) === rid || Number(s.teamB.rosterId) === rid);
+      if (match) {
+        selectPlayoffSeries(match.seriesId);
+      }
+    }
+
     function selectPlayoffSeries(seriesId) {
       selectedPlayoffSeriesId = seriesId;
-      if (playoffState) renderPlayoffsTab(playoffState);
+      if (playoffState) {
+        const toiletSeries = (playoffState.losersSeries && playoffState.losersSeries.length)
+          ? playoffState.losersSeries
+          : (playoffState.toiletFinalsProjectedPreviewSeries || []);
+        const isToilet = toiletSeries.some((s) => s.seriesId === seriesId);
+        selectedPlayoffBracket = isToilet ? 'toilet' : 'winners';
+        if (isToilet) showConsolationBracket = true;
+        renderPlayoffsTab(playoffState);
+      }
       const detail = document.getElementById('playoffs-series-detail');
       if (detail && window.innerWidth < 1024) {
         detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1772,7 +1836,10 @@
     function renderPlayoffsTab(po) {
       if (!po) return;
 
-      // 1. Update Round Switcher Buttons
+      const isToiletView = selectedPlayoffBracket === 'toilet';
+      const isTbLeague = po.isToiletBowl !== false;
+
+      // 1. Update Round & Bracket Switcher Buttons
       [1, 2].forEach((rNum) => {
         const btn = document.getElementById(`po-round-btn-${rNum}`);
         if (!btn) return;
@@ -1784,32 +1851,75 @@
         }
       });
 
-      // 2. Render 4-Team Live Championship Odds Strip in Top Playoff Banner
-      const titleStrip = document.getElementById('playoffs-title-odds-strip');
-      if (titleStrip && po.championshipOdds && po.championshipOdds.length) {
-        titleStrip.innerHTML = po.championshipOdds.map((c, idx) => {
-          const isMe = c.rosterId === 3;
-          return `
-            <div class="fc-inset-box rounded-xs px-2 py-1 flex items-center gap-1.5 shrink-0 ${isMe ? 'border !border-[#e8c500]' : ''}">
-              <span class="text-[9.5px] font-black font-mono-num ${idx === 0 ? 'text-[#4ee468]' : 'text-[#9ca3af]'}">#${c.seed || (idx + 1)}</span>
-              <span class="text-[10.5px] sm:text-[11px] font-bold ${isMe ? 'text-[#ffe600]' : 'text-white'} max-w-[96px] sm:max-w-[130px] truncate">${c.teamName}</span>
-              <span class="px-1 py-0.2 rounded-xs font-mono-num text-[10px] font-black ${idx === 0 ? 'bg-[#184711] text-[#4ee468]' : 'bg-[#25282e] text-[#cbd5e1]'}">
-                🏆 ${formatPct(c.titleProb)}
-              </span>
-            </div>
-          `;
-        }).join('');
+      const winBrkBtn = document.getElementById('po-bracket-btn-winners');
+      const tbBrkBtn = document.getElementById('po-bracket-btn-toilet');
+      const topCard = document.getElementById('playoffs-top-banner-card');
+      const modeBadge = document.getElementById('po-mode-badge');
+      if (winBrkBtn && tbBrkBtn) {
+        winBrkBtn.className = !isToiletView
+          ? 'px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-extrabold bg-[#e8c500] text-black whitespace-nowrap'
+          : 'px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-bold bg-[#1e2126] text-[#cbd5e1] hover:text-white whitespace-nowrap';
+        tbBrkBtn.className = isToiletView
+          ? 'px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-extrabold bg-[#d97706] text-white border-l border-[#3a424d] whitespace-nowrap'
+          : 'px-2 sm:px-2.5 py-1 text-[10px] sm:text-xs font-bold bg-[#1e2126] text-[#fbbf24] hover:text-white border-l border-[#3a424d] whitespace-nowrap';
+      }
+      if (topCard) {
+        topCard.style.borderTopColor = isToiletView ? '#f59e0b' : '#e8c500';
+      }
+      if (modeBadge) {
+        modeBadge.textContent = isToiletView
+          ? '🚽 Toilet Bowl • Loser Advances'
+          : '🏆 2-Wk H2H • No Medians';
+        modeBadge.className = isToiletView
+          ? 'px-1.5 py-0.5 rounded-xs bg-[#d97706] text-white text-[9.5px] sm:text-[10.5px] font-black uppercase tracking-wider shrink-0'
+          : 'px-1.5 py-0.5 rounded-xs bg-[#e8c500] text-black text-[9.5px] sm:text-[10.5px] font-black uppercase tracking-wider shrink-0';
       }
 
-      // 3. Determine Primary Championship Series List (Official or Projected Finals Preview)
+      // 2. Render 4-Team Live Championship Odds OR 4-Team Toilet Bowl Last-Place Odds Strip (Clickable!)
+      const titleStrip = document.getElementById('playoffs-title-odds-strip');
+      if (titleStrip) {
+        if (isToiletView && po.toiletBowlOdds && po.toiletBowlOdds.length) {
+          titleStrip.innerHTML = `
+            <span class="text-[9.5px] font-black uppercase tracking-wider text-rose-300 shrink-0 mr-0.5">Last Place Odds:</span>
+            ${po.toiletBowlOdds.map((c, idx) => `
+              <button onclick="selectPlayoffTeamSeries(${c.rosterId}, 'toilet')"
+                      class="fc-inset-box rounded-xs px-2 py-1 flex items-center gap-1.5 shrink-0 hover:brightness-125 transition ${idx === 0 ? 'border !border-rose-500/80' : ''}">
+                <span class="text-[9.5px] font-black font-mono-num ${idx === 0 ? 'text-rose-400' : 'text-[#9ca3af]'}">#${c.seed || (idx + 7)}</span>
+                <span class="text-[10.5px] sm:text-[11px] font-bold text-white max-w-[96px] sm:max-w-[130px] truncate">${c.teamName}</span>
+                <span class="px-1 py-0.2 rounded-xs font-mono-num text-[10px] font-black ${c.lastPlaceProb >= 0.30 ? 'bg-rose-950 text-rose-300 border border-rose-500/50' : 'bg-[#25282e] text-[#cbd5e1]'}">
+                  🚽 ${formatPct(c.lastPlaceProb)}
+                </span>
+              </button>
+            `).join('')}
+          `;
+        } else if (po.championshipOdds && po.championshipOdds.length) {
+          titleStrip.innerHTML = po.championshipOdds.map((c, idx) => {
+            const isMe = c.rosterId === 3;
+            return `
+              <button onclick="selectPlayoffTeamSeries(${c.rosterId}, 'winners')"
+                      class="fc-inset-box rounded-xs px-2 py-1 flex items-center gap-1.5 shrink-0 hover:brightness-125 transition ${isMe ? 'border !border-[#e8c500]' : ''}">
+                <span class="text-[9.5px] font-black font-mono-num ${idx === 0 ? 'text-[#4ee468]' : 'text-[#9ca3af]'}">#${c.seed || (idx + 1)}</span>
+                <span class="text-[10.5px] sm:text-[11px] font-bold ${isMe ? 'text-[#ffe600]' : 'text-white'} max-w-[96px] sm:max-w-[130px] truncate">${c.teamName}</span>
+                <span class="px-1 py-0.2 rounded-xs font-mono-num text-[10px] font-black ${idx === 0 ? 'bg-[#184711] text-[#4ee468]' : 'bg-[#25282e] text-[#cbd5e1]'}">
+                  🏆 ${formatPct(c.titleProb)}
+                </span>
+              </button>
+            `;
+          }).join('');
+        }
+      }
+
+      // 3. Determine Primary Championship Series & Toilet Bowl Series (Official or Round 2 Projected Previews)
       const primarySeries = (po.winnersSeries && po.winnersSeries.length)
         ? po.winnersSeries
         : (po.finalsProjectedPreviewSeries || []);
-      const consolationSeries = po.losersSeries || [];
-      const allSeries = [...primarySeries, ...consolationSeries];
+      const toiletSeries = (po.losersSeries && po.losersSeries.length)
+        ? po.losersSeries
+        : (po.toiletFinalsProjectedPreviewSeries || []);
+      const allSeries = [...primarySeries, ...toiletSeries];
 
-      // Show Auto-Fill toggle if any team in the active live leg has >= 4 empty/unset pre-game starter slots
-      const hasUnsetLiveLineup = primarySeries.some((s) => {
+      // Show Auto-Fill toggle if any team in either Playoff or Toilet Bowl live leg has >= 4 empty/unset starter slots
+      const hasUnsetLiveLineup = allSeries.some((s) => {
         const checkLeg = (leg, status) => {
           if (status !== 'live' || !leg) return false;
           const emptyCnt = (leg.starters || []).filter((p) => !p || !p.playerId || String(p.playerId) === '0').length;
@@ -1828,10 +1938,14 @@
         }
       }
 
-      // Ensure valid selected series (default to Hoon Lounge Hooners's series if present, else #1 primary series)
+      // Ensure valid selected series (respecting active bracket preference on fresh load)
       if (!selectedPlayoffSeriesId || !allSeries.some((s) => s.seriesId === selectedPlayoffSeriesId)) {
-        const mySeries = primarySeries.find((s) => s.teamA.rosterId === 3 || s.teamB.rosterId === 3);
-        selectedPlayoffSeriesId = (mySeries || primarySeries[0] || consolationSeries[0])?.seriesId || null;
+        if (isToiletView && toiletSeries.length) {
+          selectedPlayoffSeriesId = toiletSeries[0].seriesId;
+        } else {
+          const mySeries = primarySeries.find((s) => s.teamA.rosterId === 3 || s.teamB.rosterId === 3);
+          selectedPlayoffSeriesId = (mySeries || primarySeries[0] || toiletSeries[0])?.seriesId || null;
+        }
       }
 
       const headingEl = document.getElementById('po-bracket-heading');
@@ -1845,6 +1959,37 @@
         }
       }
 
+      // Render Mobile Horizontal Quick Switcher Strip (Championship + Toilet Bowl Side-by-Side)
+      const mobStrip = document.getElementById('playoffs-mobile-series-strip');
+      if (mobStrip) {
+        const abbr = (name) => (name || 'TEAM').replace(/[^A-Za-z0-9]/g, '').slice(0, 5).toUpperCase();
+        mobStrip.innerHTML = allSeries.map((s) => {
+          const isSel = s.seriesId === selectedPlayoffSeriesId;
+          const isTb = Boolean(s.isToiletBowl || s.bracketType === 'losers');
+          const icon = isTb ? '🚽' : '🏆';
+          return `
+            <button onclick="selectPlayoffSeries('${s.seriesId}')"
+                    class="shrink-0 min-w-[138px] rounded-sm px-2 py-1 text-left transition-all ${
+                      isSel
+                        ? (isTb ? 'bg-[#3d2105] border-2 border-[#f59e0b]' : 'fc-metal-card-selected')
+                        : 'fc-metal-card'
+                    }">
+              <div class="text-[9px] font-black uppercase tracking-wider truncate ${isTb ? 'text-[#fbbf24]' : 'text-[#86efac]'}">
+                ${icon} ${s.label.replace(/^Projected /, 'Proj ').replace(/ \(.*\)$/, '')}
+              </div>
+              <div class="flex items-center justify-between text-[10px] font-mono-num mt-0.5 gap-1.5">
+                <span class="font-extrabold ${s.teamA.rosterId === 3 ? 'text-[#ffe600]' : 'text-white'} truncate">${abbr(s.teamA.teamName)}</span>
+                <span class="font-bold text-white">${s.teamA.seriesLivePts > 0 ? s.teamA.seriesLivePts.toFixed(1) : s.teamA.seriesProjImp.toFixed(0)}</span>
+              </div>
+              <div class="flex items-center justify-between text-[10px] font-mono-num gap-1.5">
+                <span class="font-extrabold ${s.teamB.rosterId === 3 ? 'text-[#ffe600]' : 'text-[#cbd5e1]'} truncate">${abbr(s.teamB.teamName)}</span>
+                <span class="font-bold text-[#cbd5e1]">${s.teamB.seriesLivePts > 0 ? s.teamB.seriesLivePts.toFixed(1) : s.teamB.seriesProjImp.toFixed(0)}</span>
+              </div>
+            </button>
+          `;
+        }).join('');
+      }
+
       const legBadge = (status, wk) => {
         if (status === 'live') return `<span class="text-[#4ee468] font-bold">● Wk${wk} LIVE</span>`;
         if (status === 'complete') return `<span class="text-[#cbd5e1] font-bold">Wk${wk} FINAL</span>`;
@@ -1855,29 +2000,36 @@
         const a = s.teamA;
         const b = s.teamB;
         const isSel = s.seriesId === selectedPlayoffSeriesId;
+        const isTb = Boolean(s.isToiletBowl || s.bracketType === 'losers');
+        const isTbElim = Boolean(s.isToiletElimination);
         const aPct = Math.max(3, Math.min(97, Math.round(a.seriesWinProb * 100)));
         const aIsMe = a.rosterId === 3;
         const bIsMe = b.rosterId === 3;
+        const aTbProb = a.toiletAdvanceProb !== undefined ? a.toiletAdvanceProb : (1 - a.seriesWinProb);
+        const bTbProb = b.toiletAdvanceProb !== undefined ? b.toiletAdvanceProb : (1 - b.seriesWinProb);
+        const tbRiskNoun = s.round === 2 && s.place === 1 ? 'Last' : 'TB Final';
 
         return `
           <div onclick="selectPlayoffSeries('${s.seriesId}')"
                class="cursor-pointer rounded-sm p-2.5 transition-all hover:brightness-110 ${
                  isSel
-                   ? 'bg-gradient-to-b from-[#1f491a] to-[#122b0f] border-2 border-[#e8c500] shadow-[0_0_10px_rgba(232,197,0,0.28)]'
+                   ? (isTb
+                       ? 'bg-gradient-to-b from-[#452408] to-[#241104] border-2 border-[#f59e0b] shadow-[0_0_10px_rgba(245,158,11,0.3)]'
+                       : 'bg-gradient-to-b from-[#1f491a] to-[#122b0f] border-2 border-[#e8c500] shadow-[0_0_10px_rgba(232,197,0,0.28)]')
                    : 'fc-metal-card border border-[#3a3f47]'
                }">
             <div class="flex items-center justify-between text-[10px] mb-1.5 pb-1 border-b border-white/10">
-              <span class="font-black uppercase tracking-wider ${s.isProjectedPreview ? 'text-[#ffe600]' : 'text-[#86efac]'}">${s.label}</span>
+              <span class="font-black uppercase tracking-wider ${isTb ? 'text-[#fbbf24]' : (s.isProjectedPreview ? 'text-[#ffe600]' : 'text-[#86efac]')}">${isTb ? '🚽 ' : ''}${s.label}</span>
               <span class="font-mono-num text-[#cbd5e1]">Wks ${s.week1}+${s.week2}</span>
             </div>
 
             <!-- Team A Row -->
             <div class="flex items-center justify-between gap-2 py-1">
               <div class="flex items-center gap-1.5 min-w-0">
-                ${a.seed ? `<span class="w-4 h-4 rounded-xs bg-black/50 border border-[#3a3f47] text-[9px] font-black font-mono-num flex items-center justify-center text-[#ffe600] shrink-0">${a.seed}</span>` : ''}
+                ${a.seed ? `<span class="w-4 h-4 rounded-xs bg-black/50 border border-[#3a3f47] text-[9px] font-black font-mono-num flex items-center justify-center ${isTb ? 'text-[#fbbf24]' : 'text-[#ffe600]'} shrink-0">${a.seed}</span>` : ''}
                 <img src="${a.avatarUrl || 'https://sleepercdn.com/images/v2/icons/player_default.webp'}"
                      onerror="this.src='https://sleepercdn.com/images/v2/icons/player_default.webp'"
-                     class="w-6 h-6 rounded-full object-cover border ${aIsMe ? 'border-[#e8c500]' : 'border-[#4ee468]'} shrink-0" />
+                     class="w-6 h-6 rounded-full object-cover border ${aIsMe ? 'border-[#e8c500]' : (isTb ? 'border-[#f59e0b]' : 'border-[#4ee468]')} shrink-0" />
                 <div class="min-w-0">
                   <div class="text-xs font-extrabold ${aIsMe ? 'text-[#ffe600]' : 'text-white'} truncate">${a.teamName}</div>
                   <div class="text-[9.5px] font-mono-num text-[#9ca3af]">
@@ -1913,17 +2065,33 @@
               </div>
             </div>
 
-            <!-- Pure 2-Week H2H Win Probability Bar (NO Medians!) -->
+            <!-- Pure 2-Week H2H Win / Escape Probability Bar (NO Medians!) -->
             <div class="mt-1.5 pt-1 border-t border-white/10">
               <div class="h-1.5 w-full rounded-full overflow-hidden flex bg-[#2a2e35]">
-                <div style="width:${aPct}%" class="bg-[#32bd4f] h-full"></div>
+                <div style="width:${aPct}%" class="${isTb ? 'bg-[#f59e0b]' : 'bg-[#32bd4f]'} h-full"></div>
                 <div style="width:${100 - aPct}%" class="bg-[#64748b] h-full"></div>
               </div>
-              <div class="flex items-center justify-between text-[10px] font-mono-num mt-0.5">
-                <span class="${a.seriesWinProb >= 0.5 ? 'text-[#4ee468] font-black' : 'text-[#cbd5e1] font-bold'}">${formatPct(a.seriesWinProb)}</span>
-                <span class="text-[9px] text-[#9ca3af] uppercase">2-Wk H2H Win %</span>
-                <span class="${b.seriesWinProb >= 0.5 ? 'text-[#4ee468] font-black' : 'text-[#cbd5e1] font-bold'}">${formatPct(b.seriesWinProb)}</span>
-              </div>
+              ${
+                isTbElim
+                  ? `
+                    <div class="flex items-center justify-between text-[9.5px] font-mono-num mt-0.5 gap-1">
+                      <span class="${a.seriesWinProb >= 0.5 ? 'text-[#4ee468] font-black' : 'text-rose-300 font-bold'}">
+                        Esc ${formatPct(a.seriesWinProb)} • 🚽 ${formatPct(aTbProb)}
+                      </span>
+                      <span class="text-[8.5px] text-[#9ca3af] uppercase shrink-0">${tbRiskNoun}</span>
+                      <span class="${b.seriesWinProb >= 0.5 ? 'text-[#4ee468] font-black' : 'text-rose-300 font-bold'}">
+                        Esc ${formatPct(b.seriesWinProb)} • 🚽 ${formatPct(bTbProb)}
+                      </span>
+                    </div>
+                  `
+                  : `
+                    <div class="flex items-center justify-between text-[10px] font-mono-num mt-0.5">
+                      <span class="${a.seriesWinProb >= 0.5 ? 'text-[#4ee468] font-black' : 'text-[#cbd5e1] font-bold'}">${formatPct(a.seriesWinProb)}</span>
+                      <span class="text-[9px] text-[#9ca3af] uppercase">2-Wk H2H Win %</span>
+                      <span class="${b.seriesWinProb >= 0.5 ? 'text-[#4ee468] font-black' : 'text-[#cbd5e1] font-bold'}">${formatPct(b.seriesWinProb)}</span>
+                    </div>
+                  `
+              }
             </div>
           </div>
         `;
@@ -1938,12 +2106,31 @@
 
       const consWrap = document.getElementById('playoffs-consolation-wrap');
       const losCardsEl = document.getElementById('playoffs-losers-cards');
+      const consChev = document.getElementById('po-consolation-chevron');
+      const rulePill = document.getElementById('po-toilet-rule-pill');
       if (consWrap && losCardsEl) {
-        if (consolationSeries.length) {
+        if (toiletSeries.length) {
           consWrap.classList.remove('hidden');
           const lbl = document.getElementById('po-consolation-label');
-          if (lbl) lbl.textContent = `Consolation Bracket (Wks ${po.week1}–${po.week2} H2H)`;
-          losCardsEl.innerHTML = consolationSeries.map(renderSeriesCard).join('');
+          if (lbl) {
+            if (isTbLeague) {
+              if (po.activeRound === 1) {
+                lbl.textContent = `🚽 Toilet Bowl Semis (Wks ${po.week1}–${po.week2})`;
+              } else if (po.losersSeries && po.losersSeries.length) {
+                lbl.textContent = `🚽 Toilet Bowl Final (Wks ${po.week1}–${po.week2})`;
+              } else {
+                lbl.textContent = `🚽 Projected Toilet Bowl Finals (Wks ${po.week1}–${po.week2})`;
+              }
+            } else {
+              lbl.textContent = `Consolation Bracket (Wks ${po.week1}–${po.week2} H2H)`;
+            }
+          }
+          if (rulePill) {
+            rulePill.classList.toggle('hidden', !isTbLeague);
+          }
+          losCardsEl.innerHTML = toiletSeries.map(renderSeriesCard).join('');
+          losCardsEl.classList.toggle('hidden', !showConsolationBracket);
+          if (consChev) consChev.textContent = showConsolationBracket ? 'Hide ▴' : 'Show ▾';
         } else {
           consWrap.classList.add('hidden');
         }
@@ -1951,11 +2138,16 @@
 
       // 4. Render Selected 2-Week Series Deep-Dive Board
       const detailEl = document.getElementById('playoffs-series-detail');
-      const sel = allSeries.find((s) => s.seriesId === selectedPlayoffSeriesId) || primarySeries[0] || consolationSeries[0];
+      const sel = allSeries.find((s) => s.seriesId === selectedPlayoffSeriesId) || primarySeries[0] || toiletSeries[0];
       if (!detailEl || !sel) return;
 
       const a = sel.teamA;
       const b = sel.teamB;
+      const isSelTb = Boolean(sel.isToiletBowl || sel.bracketType === 'losers');
+      const isSelTbElim = Boolean(sel.isToiletElimination);
+      const aTbProb = a.toiletAdvanceProb !== undefined ? a.toiletAdvanceProb : (1 - a.seriesWinProb);
+      const bTbProb = b.toiletAdvanceProb !== undefined ? b.toiletAdvanceProb : (1 - b.seriesWinProb);
+      const tbRiskLabel = sel.round === 2 && sel.place === 1 ? 'Dead Last' : 'To TB Final';
       const aWinPctNum = Math.max(2, Math.min(98, Math.round(a.seriesWinProb * 100)));
       const slots = po.starterSlots || [];
       const activeLegNum = selectedPlayoffLeg === 2 ? 2 : 1;
@@ -2012,7 +2204,7 @@
               const isAWin = h.binMid >= 0;
               return `
                 <div class="flex-1 flex flex-col items-center justify-end h-full group relative">
-                  <div style="height:${pctH}%" class="w-full rounded-t-xs ${isAWin ? 'bg-[#32bd4f]/85' : 'bg-[#64748b]/85'}"></div>
+                  <div style="height:${pctH}%" class="w-full rounded-t-xs ${isAWin ? (isSelTb ? 'bg-[#f59e0b]/85' : 'bg-[#32bd4f]/85') : 'bg-[#64748b]/85'}"></div>
                   <div class="hidden group-hover:block absolute -top-6 bg-black border border-[#4ee468] text-white text-[10px] font-mono-num px-1.5 py-0.5 rounded whitespace-nowrap z-20">
                     ${formatSigned(h.binMid, 1)} pts (${(h.density * 100).toFixed(1)}%)
                   </div>
@@ -2030,31 +2222,47 @@
 
       const leg1Diff = a.leg1.improvedTotalProj - b.leg1.improvedTotalProj;
       const leg2Diff = a.leg2.improvedTotalProj - b.leg2.improvedTotalProj;
+      const tbRuleBannerHtml = isSelTb
+        ? (isSelTbElim
+            ? `<div class="mb-2 px-2 py-1 rounded-xs bg-rose-950/75 border border-rose-500/50 text-[10px] sm:text-[11px] font-bold text-rose-200 flex items-center justify-between flex-wrap gap-1">
+                 <span>🚽 TOILET BOWL RULES: Higher 2-week score <b class="text-[#4ee468]">ESCAPES</b> • Lower 2-week score ${sel.round === 2 && sel.place === 1 ? '<b class="text-rose-300">FINISHES DEAD LAST (#10)</b>' : '<b class="text-amber-300">ADVANCES TO TOILET BOWL FINAL</b>'}</span>
+                 <span class="text-[#fbbf24] font-mono-num">No Medians</span>
+               </div>`
+            : `<div class="mb-2 px-2 py-1 rounded-xs bg-[#184711]/70 border border-[#4ee468]/45 text-[10px] sm:text-[11px] font-bold text-[#bbf7d0]">
+                 ✅ Both teams escaped the Toilet Bowl — playing for 7th / 8th Place (2-Week Combined H2H, No Medians).
+               </div>`)
+        : '';
 
       detailEl.innerHTML = `
         <!-- 2-WEEK COMBINED SERIES HEADER (MOBILE + DESKTOP — PURE H2H, NO MEDIANS) -->
         <div class="p-2.5 sm:p-3.5 border-b border-[#2e6e23] bg-gradient-to-b from-black/50 to-black/25">
           <div class="flex flex-wrap items-center justify-between gap-1.5 mb-2">
             <div class="flex items-center gap-1.5">
-              <span class="px-1.5 py-0.5 rounded-xs bg-[#184711] border border-[#4ee468] text-[#4ee468] text-[9.5px] sm:text-[10.5px] font-black uppercase">${sel.label}</span>
+              <span class="px-1.5 py-0.5 rounded-xs ${isSelTb ? 'bg-[#452408] border border-[#f59e0b] text-[#fbbf24]' : 'bg-[#184711] border border-[#4ee468] text-[#4ee468]'} text-[9.5px] sm:text-[10.5px] font-black uppercase">${isSelTb ? '🚽 ' : ''}${sel.label}</span>
               <span class="text-[10px] sm:text-xs font-bold text-[#ffe600]">Weeks ${sel.week1} + ${sel.week2} Combined • Pure H2H</span>
             </div>
             <span class="text-[10px] font-mono-num text-[#bbf7d0]">10,000 Correlated 2-Wk Sims</span>
           </div>
 
+          ${tbRuleBannerHtml}
+
           <!-- Team Names & Combined 2-Week Scores -->
           <div class="grid grid-cols-2 gap-2">
-            <div class="fc-metal-card rounded-xs p-2 sm:p-2.5 border-l-4 !border-l-[#4ee468]">
+            <div class="fc-metal-card rounded-xs p-2 sm:p-2.5 border-l-4 ${isSelTb ? '!border-l-[#f59e0b]' : '!border-l-[#4ee468]'}">
               <div class="flex items-center gap-1.5 min-w-0">
                 <img src="${a.avatarUrl || 'https://sleepercdn.com/images/v2/icons/player_default.webp'}"
                      onerror="this.src='https://sleepercdn.com/images/v2/icons/player_default.webp'"
-                     class="w-7 h-7 sm:w-9 sm:h-9 rounded-full object-cover border-2 ${a.rosterId === 3 ? 'border-[#e8c500]' : 'border-[#4ee468]'} shrink-0" />
+                     class="w-7 h-7 sm:w-9 sm:h-9 rounded-full object-cover border-2 ${a.rosterId === 3 ? 'border-[#e8c500]' : (isSelTb ? 'border-[#f59e0b]' : 'border-[#4ee468]')} shrink-0" />
                 <div class="min-w-0">
                   <div class="text-xs sm:text-base font-black ${a.rosterId === 3 ? 'text-[#ffe600]' : 'text-white'} truncate">
                     ${a.seed ? `#${a.seed} ` : ''}${a.teamName}
                   </div>
                   <div class="text-[9.5px] sm:text-[11px] text-[#bbf7d0] font-mono-num">
-                    (${a.wins}-${a.losses}) • 2-Wk Win: <b class="text-[#4ee468]">${formatPct(a.seriesWinProb)}</b>
+                    ${
+                      isSelTbElim
+                        ? `Escape: <b class="text-[#4ee468]">${formatPct(a.seriesWinProb)}</b> • 🚽 ${tbRiskLabel}: <b class="text-rose-300">${formatPct(aTbProb)}</b>`
+                        : `(${a.wins}-${a.losses}) • 2-Wk Win: <b class="text-[#4ee468]">${formatPct(a.seriesWinProb)}</b>`
+                    }
                   </div>
                 </div>
               </div>
@@ -2076,7 +2284,11 @@
                     ${b.seed ? `#${b.seed} ` : ''}${b.teamName}
                   </div>
                   <div class="text-[9.5px] sm:text-[11px] text-[#cbd5e1] font-mono-num">
-                    2-Wk Win: <b class="text-white">${formatPct(b.seriesWinProb)}</b> • (${b.wins}-${b.losses})
+                    ${
+                      isSelTbElim
+                        ? `Escape: <b class="text-[#4ee468]">${formatPct(b.seriesWinProb)}</b> • 🚽 ${tbRiskLabel}: <b class="text-rose-300">${formatPct(bTbProb)}</b>`
+                        : `2-Wk Win: <b class="text-white">${formatPct(b.seriesWinProb)}</b> • (${b.wins}-${b.losses})`
+                    }
                   </div>
                 </div>
                 <img src="${b.avatarUrl || 'https://sleepercdn.com/images/v2/icons/player_default.webp'}"
@@ -2095,15 +2307,15 @@
             </div>
           </div>
 
-          <!-- Pure 2-Week H2H Win Probability Bar -->
+          <!-- Pure 2-Week H2H Win / Escape Probability Bar -->
           <div class="mt-2">
             <div class="h-2 w-full rounded-full overflow-hidden flex bg-[#2a2e35]">
-              <div style="width:${aWinPctNum}%" class="bg-[#32bd4f] h-full"></div>
+              <div style="width:${aWinPctNum}%" class="${isSelTb ? 'bg-[#f59e0b]' : 'bg-[#32bd4f]'} h-full"></div>
               <div style="width:${100 - aWinPctNum}%" class="bg-[#64748b] h-full"></div>
             </div>
             <div class="flex items-center justify-between text-[10px] sm:text-[11px] font-mono-num mt-0.5 text-[#cbd5e1]">
-              <span>${a.teamName}: <b class="text-[#4ee468]">${formatPct(a.seriesWinProb)}</b>${showSleeperComparison ? ` <span class="text-[#9ca3af]">(Slp ${formatPct(a.seriesSleeperWinProb)})</span>` : ''}</span>
-              <span>${b.teamName}: <b class="text-white">${formatPct(b.seriesWinProb)}</b></span>
+              <span>${a.teamName}: <b class="text-[#4ee468]">${isSelTbElim ? 'Esc ' : ''}${formatPct(a.seriesWinProb)}</b>${showSleeperComparison ? ` <span class="text-[#9ca3af]">(Slp ${formatPct(a.seriesSleeperWinProb)})</span>` : ''}</span>
+              <span>${b.teamName}: <b class="text-white">${isSelTbElim ? 'Esc ' : ''}${formatPct(b.seriesWinProb)}</b></span>
             </div>
           </div>
 
